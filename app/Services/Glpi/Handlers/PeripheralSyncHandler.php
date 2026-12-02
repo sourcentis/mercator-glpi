@@ -2,12 +2,17 @@
 
 namespace App\Services\Glpi\Handlers;
 
+use App\Services\Glpi\Contracts\DisambiguatesHomonymNames;
+use App\Services\Glpi\Contracts\ReclaimsStaleRecordsByName;
 use App\Services\Glpi\Contracts\SupportsGlpiItemDetail;
 use App\Services\Glpi\Contracts\SyncHandler;
+use App\Services\Glpi\Handlers\Concerns\DisambiguatesByAssetIdentity;
 use App\Services\Glpi\Mappers\PeripheralMapper;
 
-class PeripheralSyncHandler implements SupportsGlpiItemDetail, SyncHandler
+class PeripheralSyncHandler implements DisambiguatesHomonymNames, ReclaimsStaleRecordsByName, SupportsGlpiItemDetail, SyncHandler
 {
+    use DisambiguatesByAssetIdentity;
+
     public function __construct(private readonly PeripheralMapper $mapper) {}
 
     public function glpiItemType(): string

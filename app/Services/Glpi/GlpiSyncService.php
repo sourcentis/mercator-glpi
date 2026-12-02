@@ -5,6 +5,7 @@ namespace App\Services\Glpi;
 use App\Services\Glpi\Concerns\FiltersMercatorPerimeter;
 use App\Services\Glpi\Contracts\DisambiguatesHomonymNames;
 use App\Services\Glpi\Contracts\GlpiClientInterface;
+use App\Services\Glpi\Contracts\ReclaimsStaleRecordsByName;
 use App\Services\Glpi\Contracts\SupportsBayResolution;
 use App\Services\Glpi\Contracts\SupportsCustomExtRefsTag;
 use App\Services\Glpi\Contracts\SupportsDatabaseInstanceResolution;
@@ -222,6 +223,11 @@ class GlpiSyncService
         $untaggedByName = [];
         $reservedNames = [];
 
+        $reclaimsStale = $disambiguates && $handler instanceof ReclaimsStaleRecordsByName;
+        $currentGlpiIds = $reclaimsStale
+            ? array_fill_keys(array_map(fn ($item) => (string) $item['id'], $glpiItems), true)
+            : [];
+
         if ($disambiguates) {
             foreach ($mercatorItems as $item) {
                 if ($perimeterId === null || $this->inPerimeter($item, $perimeterId)) {
@@ -254,10 +260,18 @@ class GlpiSyncService
             // version précédente ("{GLPI}4|{GLPI}80", cf. issue #17) n'est rattaché qu'au
             // premier id ; buildExtRefs() le ramène à "{GLPI}4" et l'item 80 obtient son
             // propre enregistrement.
+            //
+            // Repli par nom ($untaggedByName) : enregistrements non tagués et, pour les
+            // handlers ReclaimsStaleRecordsByName, tagués d'un id GLPI absent du lot courant
+            // (item recréé dans GLPI sous un nouvel id, cf. issue #26). Un enregistrement
+            // tagué d'un item GLPI encore présent n'est jamais repris par un homonyme.
             $glpiId = $this->extractGlpiId($entry['ext_refs'], $extRefsTag);
             if ($glpiId !== null) {
                 $mercByGlpiId[(string) $glpiId] = $entry;
-            } elseif ($disambiguates && ! $this->hasForeignGlpiTag($entry['ext_refs'], $extRefsTag)) {
+            }
+
+            if ($disambiguates && ! $this->hasForeignGlpiTag($entry['ext_refs'], $extRefsTag)
+                && ($glpiId === null || ($reclaimsStale && ! isset($currentGlpiIds[(string) $glpiId])))) {
                 $untaggedByName[strtolower($item['name'])] ??= $entry;
             }
 
@@ -308,7 +322,12 @@ class GlpiSyncService
 
         // ── 6. GLPI → Mercator : créer ou mettre à jour ───────────────────────
 
+        // id Mercator → id GLPI du premier item réconcilié dessus pendant ce run. Un second
+        // item GLPI réconcilié sur le même enregistrement (homonymes d'un handler sans
+        // DisambiguatesHomonymNames, cf. issue #12) y est FUSIONNÉ : le dernier traité
+        // l'emporte. Compté pour être signalé en fin d'étape (cf. issue #26).
         $matchedMercIds = [];
+        $merged = 0;
 
         foreach ($glpiItems as $glpiItem) {
             $glpiId = (string) $glpiItem['id'];
@@ -340,7 +359,11 @@ class GlpiSyncService
                 $mercId = null;
 
                 if ($action === 'UPDATE') {
-                    $matchedMercIds[$existing['id']] = true;
+                    if (isset($matchedMercIds[$existing['id']])) {
+                        $merged++;
+                        Log::debug("[{$endpoint}] Fusion : {$glpiItem['name']} (GLPI #{$glpiId}) réconcilié sur l'enregistrement Mercator #{$existing['id']} déjà mis à jour par GLPI #{$matchedMercIds[$existing['id']]}");
+                    }
+                    $matchedMercIds[$existing['id']] ??= $glpiId;
                     $mercId = $existing['id'];
 
                     if (! $dryRun) {
@@ -359,6 +382,10 @@ class GlpiSyncService
                     }
                     $stats['created']++;
                     Log::info("[{$endpoint}] Créé : {$glpiItem['name']}");
+
+                    if ($mercId !== null) {
+                        $matchedMercIds[$mercId] = $glpiId;
+                    }
                 }
 
                 // Pour les Location (endpoint "buildings"), met à jour buildings_map en
@@ -398,6 +425,10 @@ class GlpiSyncService
                 $stats['errors']++;
                 Log::error("[{$endpoint}] Erreur sur {$glpiItem['name']} : ".$e->getMessage());
             }
+        }
+
+        if ($merged > 0) {
+            Log::warning("[{$endpoint}] {$merged} item(s) GLPI fusionné(s) sur un enregistrement Mercator déjà mis à jour par un autre item GLPI de même nom (LOG_LEVEL=debug pour le détail)");
         }
 
         // ── 7. Mercator → nettoyage : supprimer ou marquer OLD ────────────────

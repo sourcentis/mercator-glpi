@@ -2,11 +2,16 @@
 
 namespace App\Services\Glpi\Handlers;
 
+use App\Services\Glpi\Contracts\DisambiguatesHomonymNames;
+use App\Services\Glpi\Contracts\ReclaimsStaleRecordsByName;
 use App\Services\Glpi\Contracts\SyncHandler;
+use App\Services\Glpi\Handlers\Concerns\DisambiguatesByAssetIdentity;
 use App\Services\Glpi\Mappers\RackMapper;
 
-class RackSyncHandler implements SyncHandler
+class RackSyncHandler implements DisambiguatesHomonymNames, ReclaimsStaleRecordsByName, SyncHandler
 {
+    use DisambiguatesByAssetIdentity;
+
     public function __construct(private readonly RackMapper $mapper) {}
 
     public function glpiItemType(): string
