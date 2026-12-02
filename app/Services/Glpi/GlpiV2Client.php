@@ -305,6 +305,13 @@ class GlpiV2Client implements GlpiClientInterface
             return $this->fetchItemRacks();
         }
 
+        // Ni route REST ni type GraphQL pour le pivot Item_Cluster (vérifié sur GLPI 12.0).
+        if ($itemType === 'Item_Cluster') {
+            throw new RuntimeException(
+                "Les membres des clusters (Item_Cluster) ne sont pas exposés par l'API v2 de GLPI — cluster_links nécessite GLPI_API_VERSION=v1"
+            );
+        }
+
         if (isset(self::GRAPHQL_COLLECTIONS[$itemType])) {
             $spec = self::GRAPHQL_COLLECTIONS[$itemType];
             $rows = $this->graphqlCollection($spec['type'], $spec['fields']);
