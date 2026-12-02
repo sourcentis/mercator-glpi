@@ -29,6 +29,7 @@
   - [Tableau de correspondance GLPI → Mercator](#tableau-de-correspondance-glpi--mercator)
   - [Détail des champs par type](#détail-des-champs-par-type)
   - [Liens VM ↔ serveur physique](#liens-serveur-logique-vm--serveur-physique-glpi_sync_vm_links)
+  - [Membres des clusters](#membres-des-clusters-cluster_links)
 - [Filtrage des actifs](#filtrage-des-actifs)
   - [Par entité GLPI](#par-entité-glpi)
   - [Par statut](#par-statut)
@@ -328,7 +329,7 @@ Avec un périmètre défini, **tout ce qui se trouve hors du périmètre N est i
 - le nettoyage des orphelins (suppression / `[OLD]`) ne touche que le périmètre N ;
 - les bâtiments, sites (`building_id`, `site_id`, par nom) et baies (`bay_id`, par tag) sont recherchés dans le périmètre N uniquement : un objet dont le lieu n'existe que dans un autre périmètre reste sans bâtiment/site ;
 - un objet sans `perimeter_id` (Mercator sans gestion des périmètres) est considéré comme appartenant au périmètre N ;
-- les synchronisations de liens (`links`, `activity_links`, `appliance_links`, `database_links`, `vm_links`) ne résolvent et ne mettent à jour que des objets du périmètre N : un lien n'est jamais écrit vers ou sur un objet d'un autre périmètre, et `vm_links` ne nettoie que les serveurs logiques du périmètre N. Ces synchronisations ne modifient jamais le périmètre des objets ;
+- les synchronisations de liens (`links`, `activity_links`, `appliance_links`, `database_links`, `vm_links`, `cluster_links`) ne résolvent et ne mettent à jour que des objets du périmètre N : un lien n'est jamais écrit vers ou sur un objet d'un autre périmètre, et `vm_links` et `cluster_links` ne nettoient que les serveurs logiques / clusters du périmètre N. Ces synchronisations ne modifient jamais le périmètre des objets ;
 - au démarrage, le connecteur vérifie que le périmètre existe (`GET /api/perimeters/{id}`) et s'arrête sinon (`Le périmètre Mercator N n'existe pas`). Cette vérification requiert la permission `configure` ; sans elle, elle est ignorée (warning dans les logs).
 
 > **Changement de périmètre d'objets déjà synchronisés** : un objet déjà présent dans un autre périmètre n'étant plus retrouvé, lancer pour la première fois la synchronisation avec `--perimeter=N` sur un parc déjà synchronisé ailleurs (ex. dans le périmètre 1 par défaut) **crée des doublons** dans N, et laisse les anciens objets intacts dans leur périmètre d'origine. Déplacez d'abord ces objets dans le périmètre N depuis Mercator (ou supprimez-les), puis lancez la synchronisation.
@@ -421,13 +422,14 @@ Certains types doivent être synchronisés avant d'autres pour que les liens et 
 18. appliance_links              → lie les applications ↔ serveurs logiques / databases (nécessite 5 en mode applications, 14 et databases)
 19. database_links               → lie les databases ↔ serveur logique hôte (nécessite databases et 14)
 20. vm_links (GLPI_SYNC_VM_LINKS) → lie les serveurs logiques (VM) ↔ serveurs physiques hôtes (nécessite 14 et 15)
+21. cluster_links               → lie les clusters ↔ serveurs logiques / physiques membres (nécessite clusters, 14 et 15 ; API v1 uniquement)
 ```
 
 Cet ordre est appliqué automatiquement lors de la synchronisation complète (`php application glpi:sync`).
 
 `vm_links` n'est **pas** une valeur `--type` sélectionnable : contrairement aux autres étapes ci-dessus, c'est un service distinct (`VmLinkSyncService`), invoqué automatiquement par `GlpiSyncCommand` après la boucle des types, uniquement si `GLPI_SYNC_VM_LINKS=true` **et** que `logical_servers` et `physical_servers` ont tous les deux été synchronisés dans ce run (synchronisation complète, ou `--type=logical_servers --type=physical_servers` explicite). Dans les autres cas (ex. `--type=workstations` seul), l'étape est silencieusement ignorée (log info), sans erreur.
 
-`certificates`, `clusters`, `databases` et `database_links` ne font **pas** partie de la synchronisation complète par défaut : ils ne sont exécutés que si on les demande explicitement via `--type=certificates` / `--type=clusters` / `--type=databases` / `--type=database_links`.
+`certificates`, `clusters`, `databases`, `database_links` et `cluster_links` ne font **pas** partie de la synchronisation complète par défaut : ils ne sont exécutés que si on les demande explicitement via `--type=certificates` / `--type=clusters` / `--type=databases` / `--type=database_links` / `--type=cluster_links`.
 
 ### Synchronisation par type
 
@@ -454,6 +456,7 @@ php application glpi:sync --type=links            # liens workstation ↔ applic
 php application glpi:sync --type=activity_links   # liens activité ↔ application
 php application glpi:sync --type=appliance_links  # liens application ↔ serveur logique (mode applications uniquement)
 php application glpi:sync --type=database_links   # liens database ↔ serveur logique (pas inclus dans la sync complète, opt-in)
+php application glpi:sync --type=cluster_links    # membres cluster ↔ serveurs logiques/physiques (pas inclus dans la sync complète, API v1 uniquement)
 ```
 
 ### Options disponibles
@@ -523,6 +526,7 @@ php application glpi:sync --type=logical_servers --type=physical_servers
 | `activity_links` | `Appliance_Item` (itemtype=Software) | pivot `activity_application` | liens |
 | `appliance_links` | `Appliance_Item` (itemtype=Computer, Database) | `applications.logical_servers`, `applications.databases` | liens (mode `applications` uniquement) |
 | `database_links` | `DatabaseInstance.itemtype`/`items_id` (hôte, itemtype=Computer uniquement, pas dans la sync complète par défaut) | `databases.logical_servers` | liens |
+| `cluster_links` | `Item_Cluster` (itemtype=Computer uniquement, pas dans la sync complète par défaut, API v1 uniquement) | `clusters.logical_servers`, `clusters.physical_servers` | liens |
 
 ### Détail des champs par type
 
@@ -824,6 +828,24 @@ Pas dans la sync complète par défaut (opt-in, comme `databases`) :
 
 ```bash
 php application glpi:sync --type=databases --type=database_links
+```
+
+#### Membres des clusters (`cluster_links`)
+
+Cf. issue #23. Les `Computer` rattachés à un `Cluster` GLPI (onglet « Éléments » du cluster, pivot `Item_Cluster`) deviennent les serveurs logiques et/ou physiques du cluster Mercator correspondant. Un `Computer` étant routé vers `logical-servers` ou `physical-servers` selon son `computertypes_id`, il est cherché dans les deux. La correspondance cluster ↔ cluster Mercator et `Computer` ↔ serveur se fait **uniquement** via `ext_refs` (`{GLPI}<id>`), sans repli par nom.
+
+Le pivot `Item_Cluster` est chargé en un seul appel (pas de requête par cluster), sans restriction d'entité de session (la table `glpi_items_clusters` n'a pas de colonne d'entité, cf. `vm_links`) : les lignes sont recoupées avec les clusters Mercator, eux issus de la synchronisation filtrée par entité.
+
+**Limitations** :
+- **API v1 uniquement** : l'API v2 de GLPI (11, 12) n'expose pas `Item_Cluster`, ni en REST ni en GraphQL. Avec `GLPI_API_VERSION=v2`, l'étape échoue avec un message explicite, sans rien modifier.
+- **Membres équipements réseau non supportés** : les `NetworkEquipment` (switches, routeurs) membres d'un cluster sont ignorés (comptage journalisé au niveau `info`), le cluster Mercator n'ayant pas de relation vers les switches et routeurs physiques.
+
+**Remplacement et nettoyage** : pour chaque cluster Mercator tagué `{GLPI}`, les listes `logical_servers` et `physical_servers` envoyées **remplacent** les membres existants ; un cluster tagué sans membre résolu est vidé (comme `vm_links`). Un serveur ajouté à la main à un cluster tagué est donc retiré à la synchronisation suivante. Les clusters Mercator non tagués ne sont jamais modifiés, et le champ `routers` n'est pas envoyé (routeurs logiques saisis dans Mercator conservés).
+
+**Prérequis** : `clusters`, `logical_servers` et `physical_servers` synchronisés au préalable.
+
+```bash
+php application glpi:sync --type=clusters --type=logical_servers --type=physical_servers --type=cluster_links
 ```
 
 #### Liens serveur logique (VM) ↔ serveur physique (`GLPI_SYNC_VM_LINKS`)
@@ -1337,6 +1359,8 @@ Les tests utilisent **Mockery** et `Http::fake()` — aucun appel réseau réel.
 | `GlpiApplianceLinksTest` | Liens application ↔ serveur logique (`syncApplianceLinks`), mode `applications` requis |
 | `VmLinkSyncServiceTest` | Liens serveur logique (VM) ↔ serveur physique : détection GLPI 10/11, résolution uuid (dont endianness inversée) et nom, ambiguïtés, nettoyage |
 | `VmLinksCommandTest` (`tests/Feature/`) | Câblage `GlpiSyncCommand` ↔ `VmLinkSyncService` selon `GLPI_SYNC_VM_LINKS` et les `--type` synchronisés |
+| `ClusterLinkSyncServiceTest` | Membres des clusters (issue #23) : résolution `ext_refs` vers serveurs logiques/physiques, membres non-Computer ignorés, nettoyage, périmètre, `routers` jamais envoyé |
+| `ClusterLinksCommandTest` (`tests/Feature/`) | Câblage `--type=cluster_links`, échec explicite en API v2, absent de la sync complète |
 | `GlpiEntityFilterTest` | Filtrage par entité GLPI (`--entity`, `GLPI_ENTITY_ID`) |
 | `GlpiClientPaginationTest` | Pagination automatique de `GlpiClient::getItems()` (API v1) au-delà de 1000 items (`Content-Range`) |
 | `GlpiV2ClientTest` | Client API v2 : OAuth2 (grant password, renouvellement du jeton, rejeu sur 401), routage des itemtypes, pagination REST et GraphQL, en-têtes d'entité, enrichissements `with_*`, `Appliance_Item`, `Item_Rack`, VM, contournement completename/level null |

@@ -2,6 +2,7 @@
 
 namespace App\Commands;
 
+use App\Services\Glpi\ClusterLinkSyncService;
 use App\Services\Glpi\Contracts\GlpiClientInterface;
 use App\Services\Glpi\GlpiSyncService;
 use App\Services\Glpi\Handlers\ApplianceSyncHandler;
@@ -66,6 +67,7 @@ class GlpiSyncCommand extends Command
         MercatorClientInterface $mercator,
         GlpiSyncService $syncService,
         VmLinkSyncService $vmLinkSyncService,
+        ClusterLinkSyncService $clusterLinkSyncService,
     ): int {
         $dryRun = $this->option('dry-run') || config('glpi.sync.dry_run');
         $start = microtime(true);
@@ -253,6 +255,27 @@ class GlpiSyncCommand extends Command
                     $globalStats['errors'] += $linkStats['errors'];
                 } catch (Throwable $e) {
                     $this->error('  Erreur lors de la sync database_links : '.$e->getMessage());
+                    $globalStats['errors']++;
+                }
+                $this->line('');
+
+                continue;
+            }
+
+            if ($type === 'cluster_links') {
+                $this->line('  <fg=cyan>─── cluster_links ───</>');
+                try {
+                    $linkStats = $clusterLinkSyncService->sync($glpi, $mercator, $dryRun, $perimeterId);
+                    $this->line(sprintf(
+                        '  <fg=yellow>~%d mis à jour</>  <fg=gray>%d ignorés</>  <fg=red>%d erreurs</>',
+                        $linkStats['updated'],
+                        $linkStats['skipped'],
+                        $linkStats['errors'],
+                    ));
+                    $globalStats['updated'] += $linkStats['updated'];
+                    $globalStats['errors'] += $linkStats['errors'];
+                } catch (Throwable $e) {
+                    $this->error('  Erreur lors de la sync cluster_links : '.$e->getMessage());
                     $globalStats['errors']++;
                 }
                 $this->line('');

@@ -217,6 +217,15 @@ it('rejette un itemtype non exposé par l\'API v2', function () {
         ->toThrow(RuntimeException::class, "Itemtype GLPI non supporté par l'API v2 : Monitor");
 });
 
+it('rejette Item_Cluster avec un message orientant vers l\'API v1 (issue #23)', function () {
+    fakeGlpiV2([]);
+    $client = makeGlpiV2Client();
+    $client->authenticate();
+
+    expect(fn () => $client->getItems('Item_Cluster'))
+        ->toThrow(RuntimeException::class, 'cluster_links nécessite GLPI_API_VERSION=v1');
+});
+
 it('expanse les dropdowns arborescents en chemin complet (une seule requête de résolution)', function () {
     fakeGlpiV2([
         'GET Assets/Computer' => Http::response([
