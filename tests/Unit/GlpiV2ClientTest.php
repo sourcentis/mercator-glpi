@@ -346,6 +346,59 @@ it('renvoie _infocoms vide quand GLPI répond 404 (pas d\'infos financières)', 
     expect($client->getItem('Computer', 2, ['with_infocoms' => 1])['_infocoms'])->toBe([]);
 });
 
+// Issue #19 : pas de route REST /Infocom hors Assets/ → GraphQL Infocom.
+it('lit l\'Infocom d\'un itemtype Management (Database, DatabaseInstance) via GraphQL', function (string $itemType, string $route) {
+    fakeGlpiV2([
+        "GET {$route}/7" => Http::response(['id' => 7, 'name' => 'prod-db']),
+        'GraphQL Infocom' => graphqlResponse('Infocom', [
+            ['id' => 3, 'itemtype' => $itemType, 'items_id' => 7, 'date_use' => '2021-06-01', 'date_warranty' => null, 'warranty_duration' => 0, 'date_decommission' => null],
+        ]),
+    ]);
+
+    $client = makeGlpiV2Client();
+    $client->authenticate();
+
+    $item = $client->getItem($itemType, 7, ['with_infocoms' => 1]);
+
+    expect($item['_infocoms']['use_date'])->toBe('2021-06-01');
+
+    Http::assertSent(fn (Request $r) => str_contains($r->url(), 'GraphQL')
+        && str_contains($r['query'], "filter: \"itemtype=={$itemType};items_id==7\""));
+    Http::assertNotSent(fn (Request $r) => str_ends_with($r->url(), "{$route}/7/Infocom"));
+})->with([
+    'Database' => ['Database', 'Management/Database'],
+    'DatabaseInstance' => ['DatabaseInstance', 'Management/DatabaseInstance'],
+]);
+
+it('renvoie _infocoms vide si aucun Infocom GraphQL ne correspond', function () {
+    fakeGlpiV2([
+        'GET Management/Database/7' => Http::response(['id' => 7, 'name' => 'prod-db']),
+        'GraphQL Infocom' => graphqlResponse('Infocom', []),
+    ]);
+
+    $client = makeGlpiV2Client();
+    $client->authenticate();
+
+    expect($client->getItem('Database', 7, ['with_infocoms' => 1])['_infocoms'])->toBe([]);
+});
+
+it('dégrade sans échec si l\'Infocom GraphQL est inaccessible (scope graphql absent)', function () {
+    Log::spy();
+    fakeGlpiV2([
+        'GET Management/Database/7' => Http::response(['id' => 7, 'name' => 'prod-db']),
+        'GET Management/Database/8' => Http::response(['id' => 8, 'name' => 'other-db']),
+        'GraphQL Infocom' => Http::response(['status' => 'ERROR_RIGHT_MISSING'], 403),
+    ]);
+
+    $client = makeGlpiV2Client();
+    $client->authenticate();
+
+    expect($client->getItem('Database', 7, ['with_infocoms' => 1])['_infocoms'])->toBe([])
+        ->and($client->getItem('Database', 8, ['with_infocoms' => 1])['_infocoms'])->toBe([]);
+
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn ($msg) => str_contains($msg, 'Infocom indisponible via GraphQL'));
+});
+
 it('dégrade sans échec si les ports réseau ne sont pas accessibles (scope graphql absent)', function () {
     Log::spy();
     fakeGlpiV2([

@@ -308,7 +308,7 @@ Le client v2 (`GlpiV2Client`) convertit les réponses de l'API v2 dans la forme 
 
 Contournement intégré : GLPI 11.0.8 renvoie `completename` et `level` à `null`, dans les réponses de collection, pour les lieux et entités **ayant des enfants**. Le connecteur les recalcule à partir de la chaîne des parents — indispensable pour créer les Building parents avant leurs enfants et pour le filtrage par entité.
 
-Correspondance des ressources : `Computer`, `NetworkEquipment`, `Phone`, `Peripheral`, `Rack`, `Software`, `Appliance`, `Certificate` → `/Assets/…` ; `Cluster`, `Database`, `DatabaseInstance`, `Domain` → `/Management/…` ; `Location`, `State` → `/Dropdowns/…` ; `Entity` → `/Administration/Entity` ; système d'exploitation → `/Assets/{type}/{id}/OSInstallation` ; volumes, processeurs, infos financières → sous-routes `Volume`, `Component/Processor`, `Infocom` ; `Item_Rack` → champ `items` des `Rack` ; `Appliance_Item`, ports réseau, logiciels installés, machines virtuelles → GraphQL.
+Correspondance des ressources : `Computer`, `NetworkEquipment`, `Phone`, `Peripheral`, `Rack`, `Software`, `Appliance`, `Certificate` → `/Assets/…` ; `Cluster`, `Database`, `DatabaseInstance`, `Domain` → `/Management/…` ; `Location`, `State` → `/Dropdowns/…` ; `Entity` → `/Administration/Entity` ; système d'exploitation → `/Assets/{type}/{id}/OSInstallation` ; volumes, processeurs, infos financières → sous-routes `Volume`, `Component/Processor`, `Infocom` (GraphQL `Infocom` pour `Database`/`DatabaseInstance`, sans sous-route) ; `Item_Rack` → champ `items` des `Rack` ; `Appliance_Item`, ports réseau, logiciels installés, machines virtuelles → GraphQL.
 
 ### Configuration côté Mercator
 
@@ -599,8 +599,11 @@ En mode `applications`, le payload mappé est :
 | `comment` | `description` |
 | `appliancetypes_id` | `type` |
 | `users_id_tech` | `responsible` |
+| `_infocoms.use_date` | `install_date` (date de mise en service) |
 
-`vendor`, `editor` et `install_date` ne sont **pas** mappés : l'itemtype GLPI `Appliance` n'a pas de champ `manufacturers_id` ni de date d'installation fiable (contrairement à `Software`).
+`vendor` et `editor` ne sont **pas** mappés : l'itemtype GLPI `Appliance` n'a pas de champ `manufacturers_id` (contrairement à `Software`).
+
+La date de mise en service vient de l'onglet Infocom de l'Appliance (issue #19), récupéré item par item (un appel API supplémentaire par Appliance, uniquement en mode `applications`). Mercator `applications` n'ayant ni date de fin de garantie ni date de fin de vie, seule la mise en service est reprise. En mode `activities`, aucune date n'est synchronisée : une activité Mercator n'a pas de champ de date.
 
 > **Réconciliation `ext_refs` et cohabitation avec les `Software`** : si `applications` reçoit à la fois des `Software` (sync `applications`) et des `Appliance` (sync `appliances` en mode `applications`), les deux syncs doivent utiliser des tags `ext_refs` distincts pour éviter toute collision d'id entre itemtypes GLPI différents et tout nettoyage d'orphelins croisé. Le connecteur tague donc les Appliance importées `{GLPI-Appliance}<id>` (au lieu de `{GLPI}<id>` utilisé par les Software et par le mode `activities`) ; chaque sync ignore silencieusement (log debug) les items Mercator tagués par l'autre. **Cela ne dispense pas d'un risque résiduel** : le nom Mercator (`applications.name`) reste unique, et une Appliance et un Software homonymes seront réconciliés sur **le même enregistrement** Mercator via le repli par nom (comportement documenté, pas un bug — cf. « Doublons de nom au sein d'un même run » plus haut). Si ce n'est pas souhaité, nommez différemment vos Appliances et vos Software dans GLPI.
 
@@ -765,10 +768,12 @@ Filtré par `GLPI_NETWORK_DEVICE_TYPES_STORAGE_DEVICES` (opt-in, vide = aucun é
 |---|---|
 | `name` | `name` |
 | `DatabaseInstance.databaseinstancetypes_id` (via `databaseinstances_id`) | `type` |
-| Infocom de la `DatabaseInstance` : `use_date` (un appel `with_infocoms` par instance) | `install_date` |
+| Infocom de la `Database` : `use_date`, à défaut celui de sa `DatabaseInstance` | `install_date` |
 | `"GLPI"` | `update_source` |
 
 Une `Database` GLPI ne porte pas directement son type de technologie (MariaDB, PostgreSQL, Oracle…) : celui-ci vit sur la `DatabaseInstance` parente, pointée par `databaseinstances_id`. Le connecteur résout ce type pour toutes les bases en un aller-retour supplémentaire (`DatabaseInstance` avec `expand_dropdowns=1`, puis jointure avec `Database` en `expand_dropdowns=0` pour garder `databaseinstances_id` numérique, cf. issue #8) et l'injecte dans le mapper via `SupportsDatabaseInstanceResolution`.
+
+**Date de mise en service (issue #19)** : une `Database` GLPI a son propre onglet « Gestion » (Infocom), distinct de celui de son instance — une base peut être mise en service bien après son instance. La date de la base est prioritaire ; celle de la `DatabaseInstance` parente ne sert que de repli quand la base n'en a pas. Un appel `with_infocoms` par base, plus un par instance référencée (dédupliqué). En API v2, l'Infocom de ces deux itemtypes (servis sous `/Management/…`, sans sous-route `Infocom`) est lu via GraphQL : le scope `graphql` est nécessaire, sinon la date n'est pas synchronisée (warning unique).
 
 Si le type ne peut pas être résolu (base sans instance, instance sans type), le champ `type` est **omis** du payload — jamais envoyé à `null`/`''` — afin de ne pas écraser une valeur déjà présente côté Mercator.
 

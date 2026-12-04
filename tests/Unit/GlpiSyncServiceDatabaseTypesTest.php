@@ -152,7 +152,20 @@ it('n\'injecte database_types que pour un handler SupportsDatabaseInstanceResolu
     expect($handler::$capturedContext)->not->toHaveKey('database_types');
 });
 
-// ── Issue #19 : date de mise en service via l'Infocom de la DatabaseInstance ──
+// ── Issue #19 : date de mise en service (Infocom de la Database, à défaut de l'instance) ──
+
+/**
+ * Infocom propre de chaque Database (getItem('Database', id, with_infocoms=1)) :
+ * id GLPI → use_date (null : pas d'Infocom).
+ */
+function mockDatabaseInfocoms(MockInterface $glpi, array $useDates): void
+{
+    foreach ($useDates as $id => $useDate) {
+        $glpi->shouldReceive('getItem')
+            ->with('Database', $id, Mockery::on(fn ($p) => ($p['with_infocoms'] ?? null) === 1))
+            ->andReturn(['id' => $id, '_infocoms' => $useDate === null ? [] : ['use_date' => $useDate]]);
+    }
+}
 
 it('mappe install_date depuis l\'Infocom de la DatabaseInstance parente', function () {
     $glpi = databaseTypesGlpiMock(
@@ -164,6 +177,7 @@ it('mappe install_date depuis l\'Infocom de la DatabaseInstance parente', functi
             ['id' => 10, 'databaseinstancetypes_id' => 'MariaDB'],
         ],
     );
+    mockDatabaseInfocoms($glpi, [1 => null, 2 => null]);
 
     // Un seul appel pour les deux bases de la même instance (dédupliqué).
     $glpi->shouldReceive('getItem')
@@ -191,7 +205,8 @@ it('n\'envoie pas install_date si l\'Infocom de l\'instance est absent ou en err
         databases: [['id' => 1, 'name' => 'prod-db', 'databaseinstances_id' => 10]],
         instances: [['id' => 10, 'databaseinstancetypes_id' => 'MariaDB']],
     );
-    $expectation = $glpi->shouldReceive('getItem')->once();
+    mockDatabaseInfocoms($glpi, [1 => null]);
+    $expectation = $glpi->shouldReceive('getItem')->with('DatabaseInstance', 10, Mockery::any())->once();
     $throws
         ? $expectation->andThrow(new RuntimeException('HTTP 404'))
         : $expectation->andReturn(['id' => 10, '_infocoms' => []]);
@@ -213,3 +228,58 @@ it('n\'envoie pas install_date si l\'Infocom de l\'instance est absent ou en err
     'pas d\'Infocom' => [false],
     'instance en erreur' => [true],
 ]);
+
+it('préfère la date de mise en service de la Database à celle de son instance', function () {
+    $glpi = databaseTypesGlpiMock(
+        databases: [
+            ['id' => 1, 'name' => 'own-date-db', 'databaseinstances_id' => 10],
+            ['id' => 2, 'name' => 'fallback-db', 'databaseinstances_id' => 10],
+            ['id' => 3, 'name' => 'no-instance-db', 'databaseinstances_id' => 0],
+        ],
+        instances: [['id' => 10, 'databaseinstancetypes_id' => 'MariaDB']],
+    );
+    mockDatabaseInfocoms($glpi, [1 => '2023-03-10 00:00:00', 2 => '0000-00-00', 3 => '2024-09-01']);
+    $glpi->shouldReceive('getItem')
+        ->once()
+        ->with('DatabaseInstance', 10, Mockery::any())
+        ->andReturn(['id' => 10, '_infocoms' => ['use_date' => '2020-01-15']]);
+
+    $mercator = databaseTypesMercatorMock();
+
+    $created = [];
+    $mercator->shouldReceive('create')->andReturnUsing(function (string $ep, array $payload) use (&$created) {
+        $created[$payload['name']] = $payload;
+
+        return ['id' => 90 + count($created)] + $payload;
+    });
+
+    (new GlpiSyncService)->sync($glpi, $mercator, new DatabaseSyncHandler(new DatabaseMapper));
+
+    expect($created['own-date-db']['install_date'])->toBe('2023-03-10')
+        ->and($created['fallback-db']['install_date'])->toBe('2020-01-15')
+        ->and($created['no-instance-db']['install_date'])->toBe('2024-09-01');
+});
+
+it('se replie sur l\'instance si l\'Infocom de la Database est en erreur', function () {
+    $glpi = databaseTypesGlpiMock(
+        databases: [['id' => 1, 'name' => 'prod-db', 'databaseinstances_id' => 10]],
+        instances: [['id' => 10, 'databaseinstancetypes_id' => 'MariaDB']],
+    );
+    $glpi->shouldReceive('getItem')->with('Database', 1, Mockery::any())->andThrow(new RuntimeException('HTTP 500'));
+    $glpi->shouldReceive('getItem')
+        ->with('DatabaseInstance', 10, Mockery::any())
+        ->andReturn(['id' => 10, '_infocoms' => ['use_date' => '2020-01-15']]);
+
+    $mercator = databaseTypesMercatorMock();
+
+    $created = null;
+    $mercator->shouldReceive('create')->andReturnUsing(function (string $ep, array $payload) use (&$created) {
+        $created = $payload;
+
+        return ['id' => 99] + $payload;
+    });
+
+    (new GlpiSyncService)->sync($glpi, $mercator, new DatabaseSyncHandler(new DatabaseMapper));
+
+    expect($created['install_date'])->toBe('2020-01-15');
+});

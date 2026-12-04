@@ -254,3 +254,49 @@ it('réconcilie deux Appliances GLPI homonymes sur un même run en mode applicat
     expect($updated)->toHaveCount(1);
     expect($stats['errors'])->toBe(0);
 });
+
+// ── Issue #19 : date de mise en service via l'Infocom de l'Appliance ──────────
+
+it('envoie install_date (Infocom use_date) en mode applications', function () {
+    config(['glpi.appliance_mercator_endpoint' => 'applications']);
+
+    $glpi = Mockery::mock(GlpiClientInterface::class);
+    $glpi->shouldReceive('getItems')->andReturn([applianceItem(7, 'ERP-PRODUCTION')]);
+    $glpi->shouldReceive('getSubItems')->andReturn([]);
+    $glpi->shouldReceive('getItem')
+        ->once()
+        ->with('Appliance', 7, ['expand_dropdowns' => 1, 'with_infocoms' => 1])
+        ->andReturn(['id' => 7, '_infocoms' => ['use_date' => '2022-05-02']]);
+
+    $mercator = applianceRoutingMercatorMock();
+    $created = null;
+    $mercator->shouldReceive('create')->andReturnUsing(function (string $ep, array $payload) use (&$created) {
+        $created = $payload;
+
+        return ['id' => 99] + $payload;
+    });
+
+    (new GlpiSyncService)->sync($glpi, $mercator, new ApplianceSyncHandler(new ApplianceMapper));
+
+    expect($created['install_date'])->toBe('2022-05-02')
+        ->and($created['name'])->toBe('ERP-PRODUCTION');
+});
+
+it('ne récupère pas l\'Infocom des Appliances en mode activities', function () {
+    $glpi = Mockery::mock(GlpiClientInterface::class);
+    $glpi->shouldReceive('getItems')->andReturn([applianceItem(7, 'ERP-PRODUCTION')]);
+    $glpi->shouldReceive('getSubItems')->andReturn([]);
+    $glpi->shouldNotReceive('getItem');
+
+    $mercator = applianceRoutingMercatorMock();
+    $created = null;
+    $mercator->shouldReceive('create')->andReturnUsing(function (string $ep, array $payload) use (&$created) {
+        $created = $payload;
+
+        return ['id' => 99] + $payload;
+    });
+
+    (new GlpiSyncService)->sync($glpi, $mercator, new ApplianceSyncHandler(new ApplianceMapper));
+
+    expect($created)->not->toHaveKey('install_date');
+});

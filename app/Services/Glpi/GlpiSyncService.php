@@ -155,9 +155,11 @@ class GlpiSyncService
 
         // ── 3b. Enrichissement item par item (with_networkports, with_disks…) ─
 
-        if ($handler instanceof SupportsGlpiItemDetail) {
-            $detailParams = $handler->glpiDetailParams();
+        // Un handler peut renvoyer [] pour se passer de l'enrichissement selon sa
+        // configuration (ex. Appliance en mode activities : aucun champ à enrichir).
+        $detailParams = $handler instanceof SupportsGlpiItemDetail ? $handler->glpiDetailParams() : [];
 
+        if ($detailParams !== []) {
             foreach ($glpiItems as &$item) {
                 $item = array_merge(
                     $item,
@@ -1617,11 +1619,13 @@ class GlpiSyncService
      * Une Database GLPI ne porte ni son type ni son hôte directement : les deux vivent
      * sur la DatabaseInstance pointée par databaseinstances_id.
      *
-     * Indexe aussi la date de mise en service (Infocom use_date, issue #19) : dans GLPI,
-     * l'Infocom est porté par la DatabaseInstance (l'actif), pas par la Database. Il
-     * n'est fiable qu'item par item (with_infocoms, cf. SupportsGlpiItemDetail) : un
-     * getItem() par instance réellement référencée, dédupliqué. Une instance en erreur
-     * (supprimée, droits…) est ignorée sans faire échouer le run.
+     * Indexe aussi la date de mise en service (Infocom use_date, issue #19). Une Database
+     * GLPI a son propre onglet Gestion (Infocom), distinct de celui de sa DatabaseInstance :
+     * la date de la base elle-même est prioritaire, celle de l'instance parente ne sert
+     * que de repli quand la base n'en a pas. L'Infocom n'est fiable qu'item par item
+     * (with_infocoms, cf. SupportsGlpiItemDetail) : un getItem() par base, plus un par
+     * instance réellement référencée (dédupliqué). Un item en erreur (supprimé, droits…)
+     * est ignoré sans faire échouer le run.
      *
      * Indexe enfin, pour chaque Database, le nom de sa DatabaseInstance et la référence
      * de son hôte (itemtype/items_id, absents de la collection mais présents dans le
@@ -1667,8 +1671,24 @@ class GlpiSyncService
         $installDateByDbId = [];
         $instanceInfoById = [];
         $instanceByDbId = [];
+        $ownDates = 0;
         foreach ($databases as $database) {
+            $dbId = (int) $database['id'];
             $instanceId = (int) ($database['databaseinstances_id'] ?? 0);
+
+            // Infocom propre à la base : prioritaire sur celui de l'instance.
+            try {
+                $detail = $glpi->getItem('Database', $dbId, ['expand_dropdowns' => 0, 'with_infocoms' => 1]);
+                $ownDate = $this->infocomUseDate($detail);
+            } catch (Throwable $e) {
+                $ownDate = null;
+                Log::warning("[databases] Database #{$dbId} : Infocom non récupéré — ".$e->getMessage());
+            }
+
+            if ($ownDate !== null) {
+                $installDateByDbId[$dbId] = $ownDate;
+                $ownDates++;
+            }
 
             if ($instanceId === 0) {
                 continue;
@@ -1682,28 +1702,40 @@ class GlpiSyncService
                         'itemtype' => is_string($instance['itemtype'] ?? null) ? $instance['itemtype'] : null,
                         'items_id' => (int) ($instance['items_id'] ?? 0),
                     ];
-                    $useDate = $instance['_infocoms']['use_date'] ?? null;
-                    $installDateByInstanceId[$instanceId] = is_string($useDate) && $useDate !== '' && ! str_starts_with($useDate, '0000-00-00')
-                        ? substr($useDate, 0, 10)
-                        : null;
+                    $installDateByInstanceId[$instanceId] = $this->infocomUseDate($instance);
                 } catch (Throwable $e) {
                     $installDateByInstanceId[$instanceId] = null;
                     Log::warning("[databases] DatabaseInstance #{$instanceId} : Infocom non récupéré — ".$e->getMessage());
                 }
             }
 
-            if ($installDateByInstanceId[$instanceId] !== null) {
-                $installDateByDbId[(int) $database['id']] = $installDateByInstanceId[$instanceId];
+            // Repli : date de mise en service de l'instance parente.
+            if (! isset($installDateByDbId[$dbId]) && $installDateByInstanceId[$instanceId] !== null) {
+                $installDateByDbId[$dbId] = $installDateByInstanceId[$instanceId];
             }
 
             $info = $instanceInfoById[$instanceId] ?? ['name' => null, 'itemtype' => null, 'items_id' => 0];
             $info['name'] ??= ($nameByInstanceId[$instanceId] ?? '') ?: null;
-            $instanceByDbId[(int) $database['id']] = $info;
+            $instanceByDbId[$dbId] = $info;
         }
 
-        Log::info('[databases] '.count($installDateByDbId).' date(s) de mise en service résolues via DatabaseInstance');
+        Log::info('[databases] '.count($installDateByDbId).' date(s) de mise en service résolues ('
+            .$ownDates.' depuis la base, '.(count($installDateByDbId) - $ownDates).' depuis la DatabaseInstance)');
 
         return ['types' => $typeByDbId, 'install_dates' => $installDateByDbId, 'instances' => $instanceByDbId];
+    }
+
+    /**
+     * Date de mise en service (Infocom use_date) d'un item récupéré avec with_infocoms=1,
+     * normalisée en « Y-m-d ». Absente, vide ou « 0000-00-00 » : null.
+     */
+    private function infocomUseDate(array $item): ?string
+    {
+        $useDate = $item['_infocoms']['use_date'] ?? null;
+
+        return is_string($useDate) && $useDate !== '' && ! str_starts_with($useDate, '0000-00-00')
+            ? substr($useDate, 0, 10)
+            : null;
     }
 
     // -------------------------------------------------------------------------

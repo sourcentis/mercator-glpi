@@ -3,11 +3,13 @@
 namespace App\Services\Glpi\Mappers;
 
 use App\Services\Glpi\Mappers\Concerns\AppendsUnmappedFields;
+use App\Services\Glpi\Mappers\Concerns\MapsInfocomLifecycle;
 use Illuminate\Support\Facades\Log;
 
 class ApplianceMapper
 {
     use AppendsUnmappedFields;
+    use MapsInfocomLifecycle;
 
     /**
      * Endpoints Mercator valides pour GLPI_APPLIANCE_MERCATOR_ENDPOINT — dupliqué
@@ -61,8 +63,12 @@ class ApplianceMapper
 
     /**
      * Payload Mercator Application. Contrairement à Software (cf. ApplicationMapper),
-     * l'Appliance GLPI n'a pas de manufacturers_id ni de date d'installation fiable :
-     * vendor, editor et install_date ne sont donc pas mappés.
+     * l'Appliance GLPI n'a pas de manufacturers_id : vendor et editor ne sont pas mappés.
+     *
+     * install_date ← Infocom use_date (date de mise en service, issue #19), récupéré item
+     * par item (cf. ApplianceSyncHandler::glpiDetailParams()). Mercator applications n'a
+     * ni date de fin de garantie ni date de fin de vie : seule la mise en service est
+     * reprise. Absente côté GLPI : non envoyée (pas d'écrasement d'une saisie Mercator).
      */
     private function mapToApplication(array $item): array
     {
@@ -71,6 +77,7 @@ class ApplianceMapper
             'description' => $this->buildDescription($item, ['appliancetypes_id', 'users_id_tech']),
             'type' => $this->nullable($item['appliancetypes_id'] ?? null),
             'responsible' => $this->nullable($item['users_id_tech'] ?? null),
+            'install_date' => $this->infocomLifecycle($item)['install_date'] ?? null,
         ], fn ($v) => $v !== null);
     }
 

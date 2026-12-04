@@ -104,3 +104,34 @@ it('retombe sur le payload activities si GLPI_APPLIANCE_MERCATOR_ENDPOINT est in
     expect($result)->not->toHaveKey('type');
     expect($result['name'])->toBe('ERP-PRODUCTION');
 });
+
+// ── Issue #19 : date de mise en service (Infocom use_date) ───────────────────
+
+it('mappe install_date depuis l\'Infocom en mode applications', function () {
+    config(['glpi.appliance_mercator_endpoint' => 'applications']);
+
+    $result = (new ApplianceMapper)->map(glpiAppliance([
+        '_infocoms' => ['use_date' => '2022-05-02 00:00:00', 'warranty_date' => '2022-05-02', 'warranty_duration' => 12, 'decommission_date' => '2030-01-01'],
+    ]));
+
+    expect($result['install_date'])->toBe('2022-05-02')
+        ->and($result)->not->toHaveKey('warranty_end_date')
+        ->and($result)->not->toHaveKey('end_of_life_date')
+        ->and($result['description'] ?? '')->not->toContain('2022-05-02');
+});
+
+it('n\'envoie pas install_date si la date Infocom est vide', function (array $infocom) {
+    config(['glpi.appliance_mercator_endpoint' => 'applications']);
+
+    expect((new ApplianceMapper)->map(glpiAppliance(['_infocoms' => $infocom])))->not->toHaveKey('install_date');
+})->with([
+    'pas d\'Infocom' => [[]],
+    'date nulle' => [['use_date' => null]],
+    'date zéro' => [['use_date' => '0000-00-00']],
+]);
+
+it('n\'envoie jamais install_date en mode activities', function () {
+    $result = (new ApplianceMapper)->map(glpiAppliance(['_infocoms' => ['use_date' => '2022-05-02']]));
+
+    expect($result)->not->toHaveKey('install_date');
+});

@@ -61,6 +61,12 @@ class GlpiV2Client implements GlpiClientInterface
     ];
 
     /**
+     * Champs du type GraphQL Infocom lus par fetchInfocom() (noms v2, renommés en
+     * colonnes v1 par ItemNormalizer::TYPE_FIELDS).
+     */
+    private const INFOCOM_GRAPHQL_FIELDS = 'id itemtype items_id date_buy date_use date_order date_delivery date_warranty warranty_duration date_decommission';
+
+    /**
      * Dropdowns arborescents (completename / level / parent).
      */
     private const TREE_ITEMTYPES = ['Location', 'State', 'Entity'];
@@ -86,6 +92,8 @@ class GlpiV2Client implements GlpiClientInterface
     private array $completenames = [];
 
     private bool $networkPortsWarned = false;
+
+    private bool $infocomsWarned = false;
 
     /** @var array<string, int>|null "{itemtype}_{items_id}" → id agent (cf. agentIndex()) */
     private ?array $agents = null;
@@ -264,7 +272,7 @@ class GlpiV2Client implements GlpiClientInterface
         }
 
         if (! empty($params['with_infocoms'])) {
-            $infocom = $this->getOrNull($this->resource($itemType)."/{$id}/Infocom", "{$itemType}/{$id}/Infocom");
+            $infocom = $this->fetchInfocom($itemType, $id);
             $item['_infocoms'] = $infocom === null ? [] : $this->normalizer->normalize('Infocom', $infocom, $expand);
         }
 
@@ -273,6 +281,39 @@ class GlpiV2Client implements GlpiClientInterface
         }
 
         return $item;
+    }
+
+    /**
+     * Infocom (onglet Gestion) d'un item, au format v2 brut, ou null s'il n'en a pas.
+     *
+     * La route REST /{itemtype}/{id}/Infocom n'existe que pour les itemtypes servis sous
+     * Assets/ (AssetController::getAssetInfocomTypes()). Database et DatabaseInstance,
+     * servis sous Management/, ont pourtant un Infocom côté GLPI : il est lu via le type
+     * GraphQL Infocom, filtré sur itemtype/items_id (même schéma, mêmes noms de champs).
+     * Dégradé (warning unique, null) si le scope GraphQL n'est pas accordé.
+     */
+    private function fetchInfocom(string $itemType, int $id): ?array
+    {
+        if (str_starts_with($this->resource($itemType), 'Assets/')) {
+            return $this->getOrNull($this->resource($itemType)."/{$id}/Infocom", "{$itemType}/{$id}/Infocom");
+        }
+
+        try {
+            $rows = $this->graphqlCollection(
+                'Infocom',
+                self::INFOCOM_GRAPHQL_FIELDS,
+                "itemtype=={$itemType};items_id=={$id}"
+            );
+        } catch (RuntimeException $e) {
+            if (! $this->infocomsWarned) {
+                Log::warning('[GLPI] Infocom indisponible via GraphQL ('.$e->getMessage().') — dates de mise en service non synchronisées pour les itemtypes hors Assets (Database, DatabaseInstance)');
+                $this->infocomsWarned = true;
+            }
+
+            return null;
+        }
+
+        return $rows[0] ?? null;
     }
 
     /**

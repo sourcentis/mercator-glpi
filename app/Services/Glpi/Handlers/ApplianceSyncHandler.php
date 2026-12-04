@@ -3,11 +3,12 @@
 namespace App\Services\Glpi\Handlers;
 
 use App\Services\Glpi\Contracts\SupportsCustomExtRefsTag;
+use App\Services\Glpi\Contracts\SupportsGlpiItemDetail;
 use App\Services\Glpi\Contracts\SyncHandler;
 use App\Services\Glpi\Mappers\ApplianceMapper;
 use Illuminate\Support\Facades\Log;
 
-class ApplianceSyncHandler implements SupportsCustomExtRefsTag, SyncHandler
+class ApplianceSyncHandler implements SupportsCustomExtRefsTag, SupportsGlpiItemDetail, SyncHandler
 {
     /**
      * Endpoints Mercator valides pour GLPI_APPLIANCE_MERCATOR_ENDPOINT (cf. issue #12).
@@ -43,6 +44,25 @@ class ApplianceSyncHandler implements SupportsCustomExtRefsTag, SyncHandler
             'range' => '0-999',
             'expand_dropdowns' => 1,
             'with_items' => 1,
+        ];
+    }
+
+    /**
+     * Date de mise en service (Infocom use_date → applications.install_date, issue #19) :
+     * with_infocoms n'est pas fiable sur la requête de collection, il est demandé item
+     * par item. Uniquement en mode applications : le payload activities n'a aucun champ
+     * de date, l'appel GLPI supplémentaire serait inutile. expand_dropdowns=1 pour que la
+     * fusion avec l'item de collection conserve les libellés (type, responsable…).
+     */
+    public function glpiDetailParams(): array
+    {
+        if ($this->resolveEndpoint() !== 'applications') {
+            return [];
+        }
+
+        return [
+            'expand_dropdowns' => 1,
+            'with_infocoms' => 1,
         ];
     }
 

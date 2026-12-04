@@ -42,3 +42,15 @@ it('retombe sur activities et journalise un warning si la valeur est invalide', 
         ->withArgs(fn (string $message) => str_contains($message, 'GLPI_APPLIANCE_MERCATOR_ENDPOINT') && str_contains($message, 'foo'))
         ->atLeast()->once();
 });
+
+// ── Issue #19 : Infocom (date de mise en service) item par item ───────────────
+
+it('demande l\'Infocom item par item en mode applications', function () {
+    config(['glpi.appliance_mercator_endpoint' => 'applications']);
+
+    expect(makeApplianceHandler()->glpiDetailParams())->toBe(['expand_dropdowns' => 1, 'with_infocoms' => 1]);
+});
+
+it('ne demande aucun enrichissement en mode activities (aucun champ de date côté Mercator)', function () {
+    expect(makeApplianceHandler()->glpiDetailParams())->toBe([]);
+});

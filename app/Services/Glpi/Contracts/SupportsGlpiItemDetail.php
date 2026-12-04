@@ -12,6 +12,8 @@ interface SupportsGlpiItemDetail
      * with_infocoms…) ne sont pas fiables sur les requêtes de collection paginées
      * (ils peuvent faire échouer silencieusement la requête et renvoyer 0 item) :
      * ils doivent être demandés item par item.
+     *
+     * Un tableau vide désactive l'enrichissement (aucun appel GLPI supplémentaire).
      */
     public function glpiDetailParams(): array;
 }
