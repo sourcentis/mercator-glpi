@@ -22,9 +22,9 @@ class CertificateSyncHandler implements SyncHandler
     public function glpiQueryParams(): array
     {
         return [
-            'range'            => '0-999',
+            'range' => '0-999',
             'expand_dropdowns' => 1,
-            'with_items'       => 1,
+            'with_items' => 1,
         ];
     }
 

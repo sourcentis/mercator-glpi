@@ -8,27 +8,28 @@ use App\Services\Glpi\Mappers\Concerns\ResolvesGlpiLocationName;
 
 class RackMapper
 {
-    use MapsOwnership;
     use AppendsUnmappedFields;
+    use MapsOwnership;
     use ResolvesGlpiLocationName;
+
     /**
      * Mappe un Rack GLPI (expand_dropdowns=1) vers un payload Mercator bays.
      *
      * Mercator Bay : name, description, building_id (FK vers buildings), site_id.
      *
-     * @param  array  $item     Rack GLPI brut
+     * @param  array  $item  Rack GLPI brut
      * @param  array  $context  ['buildings_map' => [...], 'sites_map' => [...]]
      */
     public function map(array $item, array $context): array
     {
         $buildingsMap = $context['buildings_map'] ?? [];
-        $sitesMap     = $context['sites_map'] ?? [];
-        $building     = $this->resolveBuilding($item['locations_id'] ?? null, $buildingsMap, $sitesMap);
+        $sitesMap = $context['sites_map'] ?? [];
+        $building = $this->resolveBuilding($item['locations_id'] ?? null, $buildingsMap, $sitesMap);
 
         $payload = array_filter([
-            'name'        => $item['name'],
+            'name' => $item['name'],
             'description' => $this->buildDescription($item, [...$this->ownershipSourceFields(), 'locations_id']),
-        ], fn($v) => $v !== null);
+        ], fn ($v) => $v !== null);
 
         // building_id/site_id toujours inclus (même null), cf. WorkstationMapper::map().
         $payload['building_id'] = $building['id'] ?? null;

@@ -23,7 +23,7 @@ interface SyncHandler
      * Mappe un item GLPI vers un payload Mercator.
      *
      * @param  array  $glpiItem  Item brut retourné par l'API GLPI
-     * @param  array  $context   Données de contexte (ex: buildings_map)
+     * @param  array  $context  Données de contexte (ex: buildings_map)
      */
     public function map(array $glpiItem, array $context): array;
 
