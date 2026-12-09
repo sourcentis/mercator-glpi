@@ -2,12 +2,13 @@
 
 namespace App\Services\Glpi\Handlers;
 
+use App\Services\Glpi\Contracts\SupportsOwnership;
 use App\Services\Glpi\Contracts\SyncHandler;
 use App\Services\Glpi\Handlers\Concerns\MatchesGlpiDropdownType;
 use App\Services\Glpi\Mappers\ApplicationMapper;
 use Illuminate\Support\Facades\Log;
 
-class ApplicationSyncHandler implements SyncHandler
+class ApplicationSyncHandler implements SupportsOwnership, SyncHandler
 {
     use MatchesGlpiDropdownType;
 

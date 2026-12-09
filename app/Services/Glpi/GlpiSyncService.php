@@ -15,6 +15,7 @@ use App\Services\Glpi\Contracts\SupportsDatabaseInstanceResolution;
 use App\Services\Glpi\Contracts\SupportsExplicitEntityFilter;
 use App\Services\Glpi\Contracts\SupportsGlpiItemDetail;
 use App\Services\Glpi\Contracts\SupportsGlpiOperatingSystem;
+use App\Services\Glpi\Contracts\SupportsOwnership;
 use App\Services\Glpi\Contracts\SyncHandler;
 use App\Services\Mercator\Contracts\MercatorClientInterface;
 use Illuminate\Support\Facades\Log;
@@ -32,6 +33,14 @@ class GlpiSyncService
      * (cf. issue #12).
      */
     private const STATELESS_ITEM_TYPES = ['Location', 'Domain', 'Software', 'Database'];
+
+    /**
+     * Index GLPI des entités et groupes (chemin / nom → id GLPI), par client GLPI : chargé
+     * une seule fois par run, ces données ne changent pas d'un handler à l'autre.
+     *
+     * @var array<int, array{entity_paths: array<string, int>, group_names: array<string, ?int>}>
+     */
+    private array $glpiOwnershipIndex = [];
 
     /**
      * Synchronise un type d'item GLPI vers Mercator.
@@ -317,6 +326,14 @@ class GlpiSyncService
             'sites_map' => $sitesMap,
             'glpi_id_map' => array_map(fn ($entry) => $entry['id'], $mercByGlpiId),
         ];
+
+        // owner_id / responsible_id (Entités Mercator) : index de résolution par tag
+        // {GLPI-Entity} / {GLPI-Group}, centralisé ici comme building_id / site_id —
+        // les mappers lisent la map sans appel HTTP (cf. Mappers\Concerns\MapsOwnership).
+        if ($handler instanceof SupportsOwnership) {
+            $context['entities_map'] = $this->buildEntitiesMap($glpi, $mercator, $perimeterId);
+            $context['ownership'] = $this->ownershipOptions();
+        }
 
         // Résolution du bay_id (Item_Rack GLPI → Rack Mercator) : opt-in (cf.
         // SupportsBayResolution) car elle implique de charger tous les Item_Rack
@@ -1615,6 +1632,119 @@ class GlpiSyncService
         }
 
         return $map;
+    }
+
+    // -------------------------------------------------------------------------
+    // Helpers — owner_id / responsible_id (Entités Mercator)
+    // -------------------------------------------------------------------------
+
+    /**
+     * Index de résolution owner_id / responsible_id (cf. Mappers\Concerns\MapsOwnership) :
+     * - tags         : '{GLPI-Entity}<id>' / '{GLPI-Group}<id>' → id Mercator, lus sur les
+     *                  Entités Mercator du périmètre (créées par les types entities / groups
+     *                  de ce run ou d'un run précédent) ;
+     * - entity_paths : chemin complet GLPI (minuscules) → id GLPI de l'entité ;
+     * - group_names  : chemin complet et nom GLPI (minuscules) → id GLPI du groupe (null si
+     *                  le nom désigne plusieurs groupes).
+     * Pas de repli par nom côté Mercator : une Entité non taguée n'est jamais reprise.
+     */
+    private function buildEntitiesMap(GlpiClientInterface $glpi, MercatorClientInterface $mercator, ?int $perimeterId): array
+    {
+        $tags = [];
+
+        try {
+            foreach ($this->onlyPerimeter($mercator->getAll('entities'), $perimeterId) as $entity) {
+                foreach (['{GLPI-Entity}', '{GLPI-Group}'] as $tag) {
+                    $glpiId = $this->extractGlpiId($entity['ext_refs'] ?? null, $tag);
+
+                    if ($glpiId !== null) {
+                        $tags[$tag.$glpiId] ??= $entity['id'];
+                    }
+                }
+            }
+        } catch (Throwable $e) {
+            Log::warning('[owner] Entités Mercator illisibles — owner_id / responsible_id non résolus : '.$e->getMessage());
+        }
+
+        return ['tags' => $tags] + $this->glpiOwnershipIndex($glpi);
+    }
+
+    /**
+     * @return array{entity_paths: array<string, int>, group_names: array<string, ?int>}
+     */
+    private function glpiOwnershipIndex(GlpiClientInterface $glpi): array
+    {
+        $key = spl_object_id($glpi);
+
+        if (isset($this->glpiOwnershipIndex[$key])) {
+            return $this->glpiOwnershipIndex[$key];
+        }
+
+        $normalize = fn (string $v) => mb_strtolower(trim(html_entity_decode($v, ENT_QUOTES | ENT_HTML5)));
+        $params = ['range' => '0-999', 'expand_dropdowns' => 0];
+
+        $entityPaths = [];
+        try {
+            foreach ($glpi->getItems('Entity', $params) as $entity) {
+                $path = $entity['completename'] ?? $entity['name'] ?? null;
+                if (is_string($path) && $path !== '') {
+                    $entityPaths[$normalize($path)] = (int) $entity['id'];
+                }
+            }
+        } catch (Throwable $e) {
+            Log::warning('[owner] Entités GLPI illisibles (droit de lecture Entity ?) — owner_id non résolus : '.$e->getMessage());
+        }
+
+        $groupNames = [];
+        try {
+            foreach ($glpi->getItems('Group', $params) as $group) {
+                $id = (int) $group['id'];
+
+                if (is_string($group['completename'] ?? null) && $group['completename'] !== '') {
+                    $groupNames[$normalize($group['completename'])] = $id;
+                }
+
+                // L'API v2 n'expose que le nom propre du groupe technique : indexé aussi,
+                // mais un nom porté par deux groupes (branches différentes) est ambigu.
+                if (is_string($group['name'] ?? null) && $group['name'] !== '') {
+                    $name = $normalize($group['name']);
+                    $groupNames[$name] = array_key_exists($name, $groupNames) && $groupNames[$name] !== $id
+                        ? null
+                        : $id;
+                }
+            }
+        } catch (Throwable $e) {
+            Log::warning('[responsible] Groupes GLPI illisibles (droit de lecture Group ?) — responsible_id non résolus : '.$e->getMessage());
+        }
+
+        return $this->glpiOwnershipIndex[$key] = ['entity_paths' => $entityPaths, 'group_names' => $groupNames];
+    }
+
+    /**
+     * Sources actives de owner_id / responsible_id (GLPI_OWNER_SOURCE /
+     * GLPI_RESPONSIBLE_SOURCE). Une valeur invalide retombe sur le défaut, avec un warning.
+     *
+     * @return array{owner: bool, responsible: bool, supported: bool}
+     */
+    private function ownershipOptions(): array
+    {
+        $source = function (string $key, string $default) {
+            $value = strtolower(trim((string) config("glpi.ownership.{$key}", $default)));
+
+            if (! in_array($value, [$default, 'none'], true)) {
+                Log::warning("[owner] glpi.ownership.{$key} invalide (« {$value} ») — repli sur « {$default} » (valeurs acceptées : {$default}, none)");
+
+                return $default;
+            }
+
+            return $value;
+        };
+
+        return [
+            'owner' => $source('owner_source', 'entity') === 'entity',
+            'responsible' => $source('responsible_source', 'group') === 'group',
+            'supported' => true,
+        ];
     }
 
     // -------------------------------------------------------------------------

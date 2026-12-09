@@ -49,6 +49,15 @@ return [
     // vide = tous les groupes assignables (is_assign = 1)
     'groups' => $parseIds(env('GLPI_GROUPS')),
 
+    // Sources de owner_id / responsible_id (Mercator ≥ décembre 2026) :
+    // owner_source "entity" (entité GLPI de l'objet) ou "none" ;
+    // responsible_source "group" (groupe technique, groups_id_tech) ou "none".
+    // "none" : la clé n'est pas envoyée (valeur Mercator laissée intacte).
+    'ownership' => [
+        'owner_source' => env('GLPI_OWNER_SOURCE', 'entity'),
+        'responsible_source' => env('GLPI_RESPONSIBLE_SOURCE', 'group'),
+    ],
+
     // Filtrage par statut GLPI (states_id) — vide = tous statuts acceptés
     'allowed_states' => [
         'default' => $parseIds(env('GLPI_ALLOWED_STATES')),

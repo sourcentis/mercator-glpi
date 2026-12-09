@@ -3,10 +3,11 @@
 namespace App\Services\Glpi\Handlers;
 
 use App\Services\Glpi\Contracts\SupportsExplicitEntityFilter;
+use App\Services\Glpi\Contracts\SupportsOwnership;
 use App\Services\Glpi\Contracts\SyncHandler;
 use App\Services\Glpi\Mappers\LocationMapper;
 
-class LocationSyncHandler implements SupportsExplicitEntityFilter, SyncHandler
+class LocationSyncHandler implements SupportsExplicitEntityFilter, SupportsOwnership, SyncHandler
 {
     public function __construct(private readonly LocationMapper $mapper) {}
 

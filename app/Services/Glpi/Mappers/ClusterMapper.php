@@ -3,10 +3,12 @@
 namespace App\Services\Glpi\Mappers;
 
 use App\Services\Glpi\Mappers\Concerns\AppendsUnmappedFields;
+use App\Services\Glpi\Mappers\Concerns\MapsOwnership;
 
 class ClusterMapper
 {
     use AppendsUnmappedFields;
+    use MapsOwnership;
 
     /**
      * Mappe un Cluster GLPI vers un payload Mercator clusters.
@@ -16,14 +18,16 @@ class ClusterMapper
      */
     public function map(array $item, array $context): array
     {
-        return array_filter([
+        $payload = array_filter([
             'name' => $item['name'] ?? null,
-            'description' => $this->buildDescription($item, [
+            'description' => $this->buildDescription($item, [...$this->ownershipSourceFields(),
                 'clustertypes_id', 'states_id',
             ]),
             'type' => $item['clustertypes_id'] ?? null,
             'status' => $context['states'][$item['states_id']] ?? null,
             'update_source' => 'GLPI',
         ], fn ($v) => $v !== null);
+
+        return $this->applyOwnership($payload, $item, $context);
     }
 }

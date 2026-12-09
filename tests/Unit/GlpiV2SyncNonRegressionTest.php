@@ -106,7 +106,12 @@ function v2Mercator(array $collections = [], array $buildings = [], array $sites
 }
 
 it('produit les mêmes payloads workstation qu\'en API v1 (hors address_ip)', function () {
-    $mercator = v2Mercator([], [['id' => 7, 'name' => 'Salle 101', 'site_id' => 1], ['id' => 8, 'name' => 'Bâtiment A', 'site_id' => 1]]);
+    // Entités Mercator créées par le type entities : owner_id résolu par tag {GLPI-Entity}
+    // à partir du chemin complet de l'entité de l'item (relation v2 "entity").
+    $mercator = v2Mercator(['entities' => [
+        ['id' => 20, 'name' => 'Entité racine', 'ext_refs' => '{GLPI-Entity}0'],
+        ['id' => 21, 'name' => 'Filiale A', 'ext_refs' => '{GLPI-Entity}1'],
+    ]], [['id' => 7, 'name' => 'Salle 101', 'site_id' => 1], ['id' => 8, 'name' => 'Bâtiment A', 'site_id' => 1]]);
 
     $stats = (new GlpiSyncService)->sync(v2Glpi(), $mercator->client, new WorkstationSyncHandler(new WorkstationMapper));
 
@@ -135,6 +140,9 @@ it('produit les mêmes payloads workstation qu\'en API v1 (hors address_ip)', fu
             'warranty_end_date' => '2027-01-15',
             'building_id' => 7,
             'site_id' => 1,
+            'owner_id' => 20,
+            // Aucun groupe technique dans la fixture.
+            'responsible_id' => null,
             'ext_refs' => '{GLPI}2',
         ])
         ->and($mercator->created['workstations']['PC-002'])->toMatchArray([
@@ -143,8 +151,41 @@ it('produit les mêmes payloads workstation qu\'en API v1 (hors address_ip)', fu
             'serial_number' => 'SN-PC-002',
             'status' => 'En stock',
             'building_id' => 8,
+            'owner_id' => 21,
             'ext_refs' => '{GLPI}3',
         ]);
+});
+
+it('résout responsible_id depuis les groupes techniques v2 (liste, nom propre)', function () {
+    // Route Group synthétique (absente de la capture GLPI 11.0.8) : deux groupes
+    // techniques sur PC-001, le plus petit id GLPI est retenu, l'autre va en description.
+    $GLOBALS['glpiV2Routes']['GET Administration/Group'] = ['status' => 200, 'headers' => ['Content-Range' => '0-1/2'], 'body' => [
+        ['id' => 4, 'name' => 'Support', 'completename' => 'Support', 'level' => 1, 'parent' => null, 'maybe_assigned' => true],
+        ['id' => 9, 'name' => 'Réseau', 'completename' => 'Support > Réseau', 'level' => 2, 'parent' => ['id' => 4, 'name' => 'Support'], 'maybe_assigned' => true],
+    ]];
+    // Collection ET détail (Infocom, cf. SupportsGlpiItemDetail) : le détail est fusionné
+    // par-dessus l'item de collection.
+    $tech = ['group_tech' => [['id' => 9, 'name' => 'Réseau'], ['id' => 4, 'name' => 'Support']], 'user_tech' => ['id' => 2, 'name' => 'glpi']];
+    foreach ($GLOBALS['glpiV2Routes']['GET Assets/Computer']['body'] as &$computer) {
+        if ($computer['name'] === 'PC-001') {
+            $computer = $tech + $computer;
+        }
+    }
+    unset($computer);
+    $GLOBALS['glpiV2Routes']['GET Assets/Computer/2']['body'] = $tech + $GLOBALS['glpiV2Routes']['GET Assets/Computer/2']['body'];
+
+    $mercator = v2Mercator(['entities' => [
+        ['id' => 20, 'name' => 'Entité racine', 'ext_refs' => '{GLPI-Entity}0'],
+        ['id' => 30, 'name' => 'Support', 'ext_refs' => '{GLPI-Group}4'],
+    ]]);
+
+    (new GlpiSyncService)->sync(v2Glpi(), $mercator->client, new WorkstationSyncHandler(new WorkstationMapper));
+
+    expect($mercator->created['workstations']['PC-001'])->toMatchArray([
+        'owner_id' => 20,
+        'responsible_id' => 30,
+        'description' => 'Poste accueil<br>"Autres groupes techniques" : "Réseau"<br>"Technicien responsable" : "glpi"',
+    ]);
 });
 
 it('renseigne address_ip depuis le dernier inventaire du GLPI Agent', function () {

@@ -2,8 +2,12 @@
 
 namespace App\Services\Glpi\Mappers;
 
+use App\Services\Glpi\Mappers\Concerns\MapsOwnership;
+
 class DatabaseMapper
 {
+    use MapsOwnership;
+
     /**
      * Mappe une Database GLPI vers un payload Mercator databases.
      *
@@ -22,12 +26,16 @@ class DatabaseMapper
         // même résolution que le type. Absente : non envoyée (pas d'écrasement).
         $installDate = $context['database_install_dates'][$item['id']] ?? null;
 
-        return array_filter([
+        $payload = array_filter([
             'name' => $this->padName($item['name'] ?? null),
             'type' => $type !== '' ? $type : null,
             'install_date' => $installDate,
             'update_source' => 'GLPI',
         ], fn ($v) => $v !== null);
+
+        // Pas de description envoyée pour les bases (saisie Mercator préservée) : le
+        // technicien et les groupes techniques supplémentaires n'y sont pas reportés.
+        return $this->applyOwnership($payload, $item, $context, describe: false);
     }
 
     /**

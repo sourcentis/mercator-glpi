@@ -4,11 +4,12 @@ namespace App\Services\Glpi\Handlers;
 
 use App\Services\Glpi\Contracts\DisambiguatesHomonymNames;
 use App\Services\Glpi\Contracts\SupportsDatabaseInstanceResolution;
+use App\Services\Glpi\Contracts\SupportsOwnership;
 use App\Services\Glpi\Contracts\SyncHandler;
 use App\Services\Glpi\Mappers\DatabaseMapper;
 use Illuminate\Support\Facades\Log;
 
-class DatabaseSyncHandler implements DisambiguatesHomonymNames, SupportsDatabaseInstanceResolution, SyncHandler
+class DatabaseSyncHandler implements DisambiguatesHomonymNames, SupportsDatabaseInstanceResolution, SupportsOwnership, SyncHandler
 {
     public function __construct(private readonly DatabaseMapper $mapper) {}
 

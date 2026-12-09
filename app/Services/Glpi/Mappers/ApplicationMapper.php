@@ -3,11 +3,13 @@
 namespace App\Services\Glpi\Mappers;
 
 use App\Services\Glpi\Mappers\Concerns\AppendsUnmappedFields;
+use App\Services\Glpi\Mappers\Concerns\MapsOwnership;
 use Illuminate\Support\Facades\Log;
 
 class ApplicationMapper
 {
     use AppendsUnmappedFields;
+    use MapsOwnership;
 
     /**
      * Longueur max du champ "name" côté Mercator (applications.name). Les noms de
@@ -20,22 +22,23 @@ class ApplicationMapper
      * Mappe un Software GLPI (expand_dropdowns=1) vers un payload Application Mercator.
      *
      * @param  array  $item  Software GLPI brut
-     * @param  array  $context  Réservé (extensions futures)
+     * @param  array  $context  ['entities_map', 'ownership'] (cf. MapsOwnership)
      */
     public function map(array $item, array $context = []): array
     {
-        return array_filter([
+        $payload = array_filter([
             'name' => $this->truncateName($item['name']),
-            'description' => $this->buildDescription($item, [
+            'description' => $this->buildDescription($item, [...$this->ownershipSourceFields(),
                 'manufacturers_id', 'softwarecategories_id', 'users_id_tech', 'date', 'locations_id',
             ]),
             'product' => $item['name'],
             'vendor' => $this->nullable($item['manufacturers_id'] ?? null),
             'editor' => $this->nullable($item['manufacturers_id'] ?? null),
             'type' => $this->nullable($item['softwarecategories_id'] ?? null),
-            'responsible' => $this->nullable($item['users_id_tech'] ?? null),
             'install_date' => $this->parseDate($item['date'] ?? null),
         ], fn ($v) => $v !== null);
+
+        return $this->applyOwnership($payload, $item, $context, legacyResponsibleText: true);
     }
 
     // -------------------------------------------------------------------------
