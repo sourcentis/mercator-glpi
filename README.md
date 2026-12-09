@@ -601,7 +601,7 @@ Règles :
 >
 > **Homonymes** : GLPI accepte deux entités de même nom dans des branches différentes, Mercator non (nom unique par périmètre). La seconde prend son chemin complet (`Racine > Filiale B > Comptabilité`), avec un warning.
 >
-> **Jamais de suppression** : une Entité Mercator peut être référencée par des objets d'autres sources ou saisis à la main, et sa suppression mettrait leurs `owner_id` / `responsible_id` à `null`. Une Entité dont l'entité GLPI a disparu est laissée en place et signalée (`entité GLPI disparue`). Le champ `type` n'est pas envoyé (vide à la création, une saisie manuelle n'est pas écrasée).
+> **Jamais de suppression** : une Entité Mercator peut être référencée par des objets d'autres sources ou saisis à la main, et sa suppression mettrait leurs `owner_id` / `responsible_id` à `null`. Une Entité dont l'entité GLPI a disparu est laissée en place et signalée (`entité GLPI disparue`) ; ce signalement est désactivé avec `--entity`, où une source absente peut simplement être hors périmètre. Le champ `type` n'est pas envoyé (vide à la création, une saisie manuelle n'est pas écrasée).
 
 #### Groupes (`Group` → `entities`, tag `{GLPI-Group}<id>`)
 
@@ -1310,7 +1310,7 @@ Le connecteur résout ces champs **par tag uniquement**. Un warning `[owner] Ent
 2. **Types `entities` / `groups` exécutés** au moins une fois (synchronisation complète, ou `--type=entities --type=groups`), sans `GLPI_SYNC_ENTITIES=false` / `GLPI_SYNC_GROUPS=false`.
 3. **Groupe assignable** : seuls les groupes « Peut être assigné » sont synchronisés, et seulement ceux de `GLPI_GROUPS` si la variable est renseignée.
 4. **Droits** : le compte GLPI doit lire `Entity` et `Group` (`Entités GLPI illisibles` / `Groupes GLPI illisibles` dans les logs), le compte Mercator lire les Entités.
-5. **Entité hors filtre** : avec `--entity`, un objet rattaché à une entité hors du périmètre GLPI synchronisé (groupe d'une entité parente, par exemple) n'a pas d'Entité Mercator.
+5. **Run filtré par `--entity`** : il ne synchronise que les entités et groupes visibles dans ce périmètre GLPI. Un groupe technique défini dans une entité parente est bien résolu, mais seulement si son Entité Mercator existe déjà (créée par une synchronisation complète, sans `--entity`). Le compte de service GLPI doit avoir un profil **récursif** sur l'entité configurée, sinon les objets des sous-entités sont invisibles (et donc traités comme disparus).
 6. **API v2, nom de groupe ambigu** : deux groupes GLPI de même nom dans des branches différentes (`nom ambigu dans GLPI`) ; renommer l'un d'eux.
 7. **Sources désactivées** : `GLPI_OWNER_SOURCE=none` / `GLPI_RESPONSIBLE_SOURCE=none` n'envoient pas la clé du tout.
 

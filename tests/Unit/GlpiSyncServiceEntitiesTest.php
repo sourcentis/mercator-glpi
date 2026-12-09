@@ -247,3 +247,39 @@ it('ignore les entités hors du périmètre cible et range les nouvelles dans le
     expect($store[100]['perimeter_id'])->toBe(9)
         ->and($store[101])->toMatchArray(['name' => 'Filiale A', 'perimeter_id' => 2, 'ext_refs' => '{GLPI-Entity}1']);
 });
+
+it("ne répète pas le warning de collision quand l'entité porte déjà son chemin complet", function () {
+    $store = [
+        50 => ['id' => 50, 'name' => 'Comptabilité', 'ext_refs' => '{GLPI-Entity}2'],
+        51 => ['id' => 51, 'name' => 'Racine > B > Comptabilité', 'ext_refs' => '{GLPI-Entity}3'],
+    ];
+    $calls = [];
+    Log::spy();
+
+    (new GlpiSyncService)->sync(entitiesGlpi([
+        ['id' => 2, 'name' => 'Comptabilité', 'completename' => 'Racine > A > Comptabilité', 'entities_id' => 1, 'level' => 3],
+        ['id' => 3, 'name' => 'Comptabilité', 'completename' => 'Racine > B > Comptabilité', 'entities_id' => 4, 'level' => 3],
+    ]), entitiesMercator($store, $calls), entityHandler());
+
+    expect($store[51]['name'])->toBe('Racine > B > Comptabilité')->and($store)->toHaveCount(2);
+    Log::shouldNotHaveReceived('warning', [Mockery::on(fn ($m) => str_contains($m, 'déjà pris'))]);
+});
+
+it("ne signale aucune source disparue quand un filtre d'entité GLPI est actif", function () {
+    // GLPI n'a renvoyé que le périmètre de l'entité 1 : la racine et le groupe tagués dans
+    // Mercator sont hors périmètre, pas disparus.
+    $store = [
+        100 => ['id' => 100, 'name' => 'Entité racine', 'ext_refs' => '{GLPI-Entity}0'],
+        101 => ['id' => 101, 'name' => 'DSI', 'ext_refs' => '{GLPI-Group}1'],
+    ];
+    $calls = [];
+    Log::spy();
+
+    (new GlpiSyncService)->sync(
+        entitiesGlpi([], 1, [1 => ['id' => 1, 'completename' => 'Entité racine > Filiale A']]),
+        entitiesMercator($store, $calls),
+        groupHandler()
+    );
+
+    Log::shouldNotHaveReceived('warning', [Mockery::on(fn ($msg) => str_contains($msg, 'disparu'))]);
+});

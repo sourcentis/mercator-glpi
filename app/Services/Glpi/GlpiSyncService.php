@@ -533,7 +533,11 @@ class GlpiSyncService
 
         // Sans nettoyage (ex. entities) : signaler les enregistrements dont la source GLPI
         // a disparu, sans les toucher (cf. ReportsVanishedSources).
-        if (! $handler->processOrphans() && $handler instanceof ReportsVanishedSources) {
+        // Avec un filtre d'entité GLPI (--entity), GLPI ne renvoie que le périmètre : une
+        // source absente peut simplement être hors périmètre, rien n'est donc signalé.
+        if (! $handler->processOrphans() && $handler instanceof ReportsVanishedSources && $glpi->getEntityId() !== null) {
+            Log::debug("[{$endpoint}] Filtre d'entité GLPI actif : sources disparues non signalées (indiscernables des sources hors périmètre)");
+        } elseif (! $handler->processOrphans() && $handler instanceof ReportsVanishedSources) {
             foreach ($mercatorItems as $mercItem) {
                 if ($perimeterId !== null && ! $this->inPerimeter($mercItem, $perimeterId)) {
                     continue;
@@ -1715,9 +1719,17 @@ class GlpiSyncService
         $normalize = fn (string $v) => mb_strtolower(trim(html_entity_decode($v, ENT_QUOTES | ENT_HTML5)));
         $params = ['range' => '0-999', 'expand_dropdowns' => 0];
 
+        // Avec un filtre d'entité (--entity), GLPI ne renverrait que les entités et groupes
+        // du périmètre : un objet de la sous-entité dont le groupe technique est défini plus
+        // haut (groupe récursif de l'entité parente) ne serait pas résolu. L'index est donc
+        // chargé sans restriction ; seules les Entités Mercator déjà taguées sont utilisées.
+        $fetch = fn (string $type) => $glpi->getEntityId() === null
+            ? $glpi->getItems($type, $params)
+            : $glpi->withoutEntityRestriction(fn () => $glpi->getItems($type, $params));
+
         $entityPaths = [];
         try {
-            foreach ($glpi->getItems('Entity', $params) as $entity) {
+            foreach ($fetch('Entity') as $entity) {
                 $path = $entity['completename'] ?? $entity['name'] ?? null;
                 if (is_string($path) && $path !== '') {
                     $entityPaths[$normalize($path)] = (int) $entity['id'];
@@ -1729,7 +1741,7 @@ class GlpiSyncService
 
         $groupNames = [];
         try {
-            foreach ($glpi->getItems('Group', $params) as $group) {
+            foreach ($fetch('Group') as $group) {
                 $id = (int) $group['id'];
 
                 if (is_string($group['completename'] ?? null) && $group['completename'] !== '') {
@@ -2210,7 +2222,10 @@ class GlpiSyncService
             $fallback = $handler->completenameFallback($glpiItem);
 
             if ($fallback !== null && strtolower($fallback) !== strtolower($name) && $blocker($fallback) === null) {
-                Log::warning("[{$endpoint}] Nom « {$name} » déjà pris par {$holder} : GLPI #{$glpiId} synchronisé sous son chemin complet « {$fallback} »");
+                // Warning seulement au changement de nom : un item déjà synchronisé sous son
+                // chemin complet par un run précédent ne le répète pas à chaque run.
+                $level = $own !== null && strtolower($own['name']) === strtolower($fallback) ? 'debug' : 'warning';
+                Log::{$level}("[{$endpoint}] Nom « {$name} » déjà pris par {$holder} : GLPI #{$glpiId} synchronisé sous son chemin complet « {$fallback} »");
                 $payload['name'] = $name = $fallback;
             } else {
                 Log::warning("[{$endpoint}] Nom « {$name} » déjà pris par {$holder} et chemin complet indisponible : GLPI #{$glpiId} risque d'être refusé par Mercator");

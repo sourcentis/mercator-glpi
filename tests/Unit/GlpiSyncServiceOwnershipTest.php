@@ -134,3 +134,34 @@ it('continue sans owner_id si les entités GLPI sont illisibles', function () {
     expect($stats['errors'])->toBe(0)
         ->and($created['phones']['TEL-1']['owner_id'])->toBeNull();
 });
+
+it("charge le référentiel GLPI sans restriction d'entité quand --entity est actif", function () use ($glpiReferential) {
+    $created = [];
+    $unrestricted = false;
+    $glpi = Mockery::mock(GlpiClientInterface::class);
+    $glpi->shouldReceive('getEntityId')->andReturn(1);
+    $glpi->shouldReceive('getItem')->andReturn([]);
+    $glpi->shouldReceive('withoutEntityRestriction')->andReturnUsing(function (callable $callback) use (&$unrestricted) {
+        $unrestricted = true;
+        try {
+            return $callback();
+        } finally {
+            $unrestricted = false;
+        }
+    });
+    $glpi->shouldReceive('getItems')->andReturnUsing(function (string $type) use (&$unrestricted, $glpiReferential) {
+        return match ($type) {
+            'Phone' => [['id' => 1, 'name' => 'TEL-1', 'entities_id' => 'Entité racine > Filiale A', 'groups_id_tech' => 'Support']],
+            // Restreint à l'entité 1 : ni la racine ni le groupe « Support » (défini à la racine).
+            'Entity' => $unrestricted ? $glpiReferential['Entity'] : [$glpiReferential['Entity'][1]],
+            'Group' => $unrestricted ? $glpiReferential['Group'] : [],
+        };
+    });
+
+    (new GlpiSyncService)->sync($glpi, ownershipMercator(['entities' => [
+        ['id' => 21, 'name' => 'Filiale A', 'ext_refs' => '{GLPI-Entity}1'],
+        ['id' => 30, 'name' => 'Support', 'ext_refs' => '{GLPI-Group}4'],
+    ]], $created), new PhoneSyncHandler(new PhoneMapper));
+
+    expect($created['phones']['TEL-1'])->toMatchArray(['owner_id' => 21, 'responsible_id' => 30]);
+});
