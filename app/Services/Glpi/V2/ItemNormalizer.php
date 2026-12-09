@@ -62,6 +62,7 @@ class ItemNormalizer
         'Location' => ['parent' => 'locations_id'],
         'State' => ['parent' => 'states_id'],
         'Entity' => ['parent' => 'entities_id'],
+        'Group' => ['parent' => 'groups_id'],
         'Item_OperatingSystem' => [
             'operatingsystem' => 'operatingsystems_id',
             'version' => 'operatingsystemversions_id',
@@ -91,6 +92,9 @@ class ItemNormalizer
         'Appliance' => ['external_id' => 'externalidentifier'],
         'Certificate' => ['is_selfsign' => 'is_autosign'],
         'Domain' => ['date_domain_creation' => 'date_domaincreation'],
+        'Entity' => ['city' => 'town', 'phone' => 'phonenumber'],
+        // API ≥ 2.3 : absent des versions antérieures (cf. GroupSyncHandler::filterItem()).
+        'Group' => ['maybe_assigned' => 'is_assign'],
         'Rack' => ['measured_power' => 'mesured_power'],
         'Item_Disk' => ['mount_point' => 'mountpoint', 'total_size' => 'totalsize', 'free_size' => 'freesize'],
         'Infocom' => [

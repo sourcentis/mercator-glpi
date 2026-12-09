@@ -132,3 +132,34 @@ it('mappe les relations propres à chaque itemtype', function (string $itemType,
     'Item_DeviceProcessor' => ['Item_DeviceProcessor', ['processor' => ['id' => 1, 'designation' => 'Intel Core i7'], 'frequency' => '2500', 'nbcores' => 8], ['deviceprocessors_id' => 'Intel Core i7', 'frequency' => '2500', 'nbcores' => 8]],
     'Infocom' => ['Infocom', ['date_buy' => '2024-01-15', 'date_use' => '2024-02-01', 'date_order' => '2024-01-02', 'date_warranty' => '2024-01-15', 'warranty_duration' => 36, 'value' => 1200], ['buy_date' => '2024-01-15', 'use_date' => '2024-02-01', 'order_date' => '2024-01-02', 'warranty_date' => '2024-01-15', 'warranty_duration' => 36, 'value' => 1200]],
 ]);
+
+it('normalise un Group v2 : parent → groups_id, maybe_assigned → is_assign', function () {
+    $item = (new ItemNormalizer)->normalize('Group', [
+        'id' => 7,
+        'name' => 'Équipe réseau',
+        'completename' => 'DSI > Équipe réseau',
+        'level' => 2,
+        'parent' => ['id' => 4, 'name' => 'DSI'],
+        'entity' => ['id' => 0, 'name' => 'Entité racine'],
+        'maybe_assigned' => true,
+    ], false);
+
+    expect($item)->toMatchArray([
+        'groups_id' => 4,
+        'entities_id' => 0,
+        'is_assign' => 1,
+        'completename' => 'DSI > Équipe réseau',
+    ]);
+});
+
+it('normalise une Entity v2 : parent → entities_id, city/phone → town/phonenumber', function () {
+    $item = (new ItemNormalizer)->normalize('Entity', [
+        'id' => 1,
+        'name' => 'Filiale A',
+        'parent' => ['id' => 0, 'name' => 'Entité racine'],
+        'city' => 'Lyon',
+        'phone' => '0102030405',
+    ], false);
+
+    expect($item)->toMatchArray(['entities_id' => 0, 'town' => 'Lyon', 'phonenumber' => '0102030405']);
+});

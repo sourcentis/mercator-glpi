@@ -4,8 +4,11 @@ namespace App\Services\Glpi;
 
 use App\Services\Glpi\Concerns\FiltersMercatorPerimeter;
 use App\Services\Glpi\Contracts\DisambiguatesHomonymNames;
+use App\Services\Glpi\Contracts\FallsBackToCompletename;
+use App\Services\Glpi\Contracts\FiltersEntityTree;
 use App\Services\Glpi\Contracts\GlpiClientInterface;
 use App\Services\Glpi\Contracts\ReclaimsStaleRecordsByName;
+use App\Services\Glpi\Contracts\ReportsVanishedSources;
 use App\Services\Glpi\Contracts\SupportsBayResolution;
 use App\Services\Glpi\Contracts\SupportsCustomExtRefsTag;
 use App\Services\Glpi\Contracts\SupportsDatabaseInstanceResolution;
@@ -74,6 +77,11 @@ class GlpiSyncService
 
         Log::debug("[{$endpoint}] {$handler->glpiItemType()} GLPI : ".count($glpiItems).' item(s) reçu(s)');
 
+        // Ids GLPI reçus avant tout filtrage : un enregistrement Mercator tagué d'un id
+        // absent de cette liste a vraiment perdu sa source (cf. ReportsVanishedSources,
+        // étape 7) — et non simplement été écarté par un filtre de ce run.
+        $fetchedGlpiIds = array_fill_keys(array_map(fn ($item) => (string) $item['id'], $glpiItems), true);
+
         // ── 2. Filtrage par statut (Évolution 2) ──────────────────────────────
 
         $itemType = $handler->glpiItemType();
@@ -131,6 +139,27 @@ class GlpiSyncService
                 } else {
                     Log::warning("[{$endpoint}] Filtre entité [{$handler->glpiItemType()}] : entité #{$entityId} non résolue (getItem Entity vide) — filtrage explicite ignoré, tous les items sont conservés");
                 }
+            }
+        }
+
+        // ── 2c. Filtrage de l'arbre des entités (itemtype Entity) ─────────────
+        // Pour les entités elles-mêmes, entities_id désigne le PARENT : on compare le
+        // chemin complet de l'entité (completename), pour garder l'entité configurée et
+        // ses descendantes (cf. FiltersEntityTree).
+
+        if ($handler instanceof FiltersEntityTree && ($entityId = $glpi->getEntityId()) !== null) {
+            $entityPath = $this->resolveEntityPath($glpi, $entityId);
+
+            if ($entityPath !== null) {
+                $before = count($glpiItems);
+                $glpiItems = array_values(array_filter(
+                    $glpiItems,
+                    fn ($item) => (int) $item['id'] === $entityId
+                        || $this->matchesEntity($item['completename'] ?? null, $entityPath)
+                ));
+                Log::debug("[{$endpoint}] Filtre entité [{$handler->glpiItemType()}] : ".($before - count($glpiItems)).' entité(s) hors de « '.$entityPath.' » exclue(s), '.count($glpiItems).' conservée(s)');
+            } else {
+                Log::warning("[{$endpoint}] Filtre entité [{$handler->glpiItemType()}] : entité #{$entityId} non résolue — filtrage ignoré, toutes les entités sont conservées");
             }
         }
 
@@ -280,7 +309,14 @@ class GlpiSyncService
             $mercByName[strtolower($item['name'])] ??= $entry;
         }
 
-        $context = ['buildings_map' => $buildingsMap, 'sites_map' => $sitesMap];
+        // glpi_id_map : id GLPI → id Mercator des items de CE handler, mis à jour en
+        // cours de boucle (étape 6). Sert aux items arborescents (Entity, Group) à
+        // résoudre leur parent, créé plus tôt dans le même run (tri par level, étape 3c).
+        $context = [
+            'buildings_map' => $buildingsMap,
+            'sites_map' => $sitesMap,
+            'glpi_id_map' => array_map(fn ($entry) => $entry['id'], $mercByGlpiId),
+        ];
 
         // Résolution du bay_id (Item_Rack GLPI → Rack Mercator) : opt-in (cf.
         // SupportsBayResolution) car elle implique de charger tous les Item_Rack
@@ -340,6 +376,10 @@ class GlpiSyncService
                 if ($disambiguates) {
                     $existing = $this->resolveHomonymSafeMatch(
                         $endpoint, $glpiItem, $payload, $homonymLabels, $mercByGlpiId, $untaggedByName, $reservedNames
+                    );
+                } elseif ($handler instanceof FallsBackToCompletename) {
+                    $existing = $this->resolveCompletenameFallbackMatch(
+                        $endpoint, $handler, $glpiItem, $payload, $mercByGlpiId, $mercByName, $extRefsTag
                     );
                 } else {
                     $existing = $mercByGlpiId[$glpiId] ?? $mercByName[strtolower($glpiItem['name'])] ?? null;
@@ -418,6 +458,13 @@ class GlpiSyncService
                     ];
                     $mercByGlpiId[$glpiId] = $mercEntry;
                     $mercByName[strtolower($glpiItem['name'])] = $mercEntry;
+                    $context['glpi_id_map'][$glpiId] = $mercId;
+
+                    // Nom effectivement envoyé (nom propre ou chemin complet) : un homonyme
+                    // traité plus loin doit voir ce nom comme pris (cf. FallsBackToCompletename).
+                    if ($handler instanceof FallsBackToCompletename && isset($payload['name'])) {
+                        $mercByName[strtolower($payload['name'])] = ['name' => $payload['name']] + $mercEntry;
+                    }
 
                     if ($disambiguates && isset($payload['name'])) {
                         $reservedNames[strtolower($payload['name'])] = $mercId;
@@ -434,6 +481,22 @@ class GlpiSyncService
         }
 
         // ── 7. Mercator → nettoyage : supprimer ou marquer OLD ────────────────
+
+        // Sans nettoyage (ex. entities) : signaler les enregistrements dont la source GLPI
+        // a disparu, sans les toucher (cf. ReportsVanishedSources).
+        if (! $handler->processOrphans() && $handler instanceof ReportsVanishedSources) {
+            foreach ($mercatorItems as $mercItem) {
+                if ($perimeterId !== null && ! $this->inPerimeter($mercItem, $perimeterId)) {
+                    continue;
+                }
+
+                $tagId = $this->extractGlpiId($mercItem['ext_refs'] ?? null, $extRefsTag);
+
+                if ($tagId !== null && ! isset($fetchedGlpiIds[(string) $tagId]) && ! isset($matchedMercIds[$mercItem['id']])) {
+                    Log::warning("[{$endpoint}] {$handler->vanishedSourceLabel()} : {$mercItem['name']} ({$extRefsTag}{$tagId}) — conservé dans Mercator");
+                }
+            }
+        }
 
         if ($handler->processOrphans()) {
             foreach ($mercatorItems as $mercItem) {
@@ -1901,6 +1964,70 @@ class GlpiSyncService
         }
 
         return $existing;
+    }
+
+    /**
+     * Réconciliation des handlers FallsBackToCompletename (Entity, Group → entities).
+     *
+     * Par tag d'abord, par nom ensuite (repli historique). Mais si le nom de l'item est
+     * déjà porté par un enregistrement Mercator tagué d'un AUTRE id GLPI de ce handler
+     * (deux entités GLPI homonymes dans des branches différentes), ou par un autre
+     * enregistrement que celui déjà rattaché à l'item, l'item prend son chemin complet
+     * (completename) comme nom — Mercator n'accepte qu'un nom par périmètre — et un
+     * warning est journalisé. $payload['name'] est modifié en conséquence.
+     *
+     * Un enregistrement tagué seulement par l'AUTRE handler de l'endpoint (une entité
+     * Mercator {GLPI-Group} pour un item Entity, et inversement) reste candidat au repli
+     * par nom : groupe et entité homonymes partagent volontairement une même Entité.
+     */
+    private function resolveCompletenameFallbackMatch(
+        string $endpoint,
+        FallsBackToCompletename $handler,
+        array $glpiItem,
+        array &$payload,
+        array $mercByGlpiId,
+        array $mercByName,
+        string $extRefsTag,
+    ): ?array {
+        $glpiId = (string) $glpiItem['id'];
+        $own = $mercByGlpiId[$glpiId] ?? null;
+
+        // Enregistrement porteur du nom $name qui empêche l'item de le prendre.
+        $blocker = function (string $name) use ($own, $mercByName, $extRefsTag, $glpiId): ?array {
+            $holder = $mercByName[strtolower($name)] ?? null;
+
+            if ($holder === null || ($own !== null && $holder['id'] === $own['id'])) {
+                return null;
+            }
+
+            if ($own !== null) {
+                return $holder;
+            }
+
+            $holderGlpiId = $this->extractGlpiId($holder['ext_refs'] ?? null, $extRefsTag);
+
+            return $holderGlpiId !== null && (string) $holderGlpiId !== $glpiId ? $holder : null;
+        };
+
+        $name = (string) ($payload['name'] ?? $glpiItem['name']);
+        $taken = $blocker($name);
+
+        if ($taken !== null) {
+            $fallback = $handler->completenameFallback($glpiItem);
+
+            if ($fallback !== null && strtolower($fallback) !== strtolower($name) && $blocker($fallback) === null) {
+                Log::warning("[{$endpoint}] Nom « {$name} » déjà pris par l'entité Mercator #{$taken['id']} : GLPI #{$glpiId} synchronisé sous son chemin complet « {$fallback} »");
+                $payload['name'] = $name = $fallback;
+            } else {
+                Log::warning("[{$endpoint}] Nom « {$name} » déjà pris par l'entité Mercator #{$taken['id']} et chemin complet indisponible : GLPI #{$glpiId} risque d'être refusé par Mercator");
+            }
+        }
+
+        if ($own !== null) {
+            return $own;
+        }
+
+        return $blocker($name) === null ? ($mercByName[strtolower($name)] ?? null) : null;
     }
 
     /**

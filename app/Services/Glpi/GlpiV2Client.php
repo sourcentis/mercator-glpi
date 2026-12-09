@@ -49,6 +49,7 @@ class GlpiV2Client implements GlpiClientInterface
         'Location' => 'Dropdowns/Location',
         'State' => 'Dropdowns/State',
         'Entity' => 'Administration/Entity',
+        'Group' => 'Administration/Group',
     ];
 
     /**
@@ -69,7 +70,7 @@ class GlpiV2Client implements GlpiClientInterface
     /**
      * Dropdowns arborescents (completename / level / parent).
      */
-    private const TREE_ITEMTYPES = ['Location', 'State', 'Entity'];
+    private const TREE_ITEMTYPES = ['Location', 'State', 'Entity', 'Group'];
 
     private const PAGE_SIZE = 1000;
 

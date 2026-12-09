@@ -40,7 +40,14 @@ return [
         'vm_links' => env('GLPI_SYNC_VM_LINKS', false),
         // Ne synchronise que les bases actives (glpi_databases.is_active = 1) — opt-in, cf. issue #17
         'only_active_databases' => env('GLPI_SYNC_ONLY_ACTIVE_DATABASES', false),
+        // Entités et groupes GLPI → Entités Mercator, en tête de la synchronisation complète
+        'entities' => (bool) env('GLPI_SYNC_ENTITIES', true),
+        'groups' => (bool) env('GLPI_SYNC_GROUPS', true),
     ],
+
+    // Groupes GLPI synchronisés vers les Entités Mercator — noms, chemins complets ou IDs ;
+    // vide = tous les groupes assignables (is_assign = 1)
+    'groups' => $parseIds(env('GLPI_GROUPS')),
 
     // Filtrage par statut GLPI (states_id) — vide = tous statuts acceptés
     'allowed_states' => [

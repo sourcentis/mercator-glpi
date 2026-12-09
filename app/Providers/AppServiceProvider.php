@@ -12,6 +12,8 @@ use App\Services\Glpi\Handlers\CertificateSyncHandler;
 use App\Services\Glpi\Handlers\ClusterSyncHandler;
 use App\Services\Glpi\Handlers\DatabaseSyncHandler;
 use App\Services\Glpi\Handlers\DomainSyncHandler;
+use App\Services\Glpi\Handlers\EntitySyncHandler;
+use App\Services\Glpi\Handlers\GroupSyncHandler;
 use App\Services\Glpi\Handlers\LocationSyncHandler;
 use App\Services\Glpi\Handlers\LogicalServerSyncHandler;
 use App\Services\Glpi\Handlers\NetworkDeviceSyncHandler;
@@ -31,6 +33,8 @@ use App\Services\Glpi\Mappers\CertificateMapper;
 use App\Services\Glpi\Mappers\ClusterMapper;
 use App\Services\Glpi\Mappers\DatabaseMapper;
 use App\Services\Glpi\Mappers\DomainMapper;
+use App\Services\Glpi\Mappers\EntityMapper;
+use App\Services\Glpi\Mappers\GroupMapper;
 use App\Services\Glpi\Mappers\LocationMapper;
 use App\Services\Glpi\Mappers\LogicalServerMapper;
 use App\Services\Glpi\Mappers\NetworkDeviceMapper;
@@ -83,6 +87,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(ClusterMapper::class);
         $this->app->singleton(DomainMapper::class);
         $this->app->singleton(DatabaseMapper::class);
+        $this->app->singleton(EntityMapper::class);
+        $this->app->singleton(GroupMapper::class);
 
         $this->app->singleton(LogicalServerMapper::class, fn ($app) => new LogicalServerMapper($app->make(WorkstationMapper::class))
         );
@@ -148,6 +154,12 @@ class AppServiceProvider extends ServiceProvider
         );
 
         $this->app->singleton(DatabaseSyncHandler::class, fn ($app) => new DatabaseSyncHandler($app->make(DatabaseMapper::class))
+        );
+
+        $this->app->singleton(EntitySyncHandler::class, fn ($app) => new EntitySyncHandler($app->make(EntityMapper::class))
+        );
+
+        $this->app->singleton(GroupSyncHandler::class, fn ($app) => new GroupSyncHandler($app->make(GroupMapper::class))
         );
 
         $this->app->singleton(GlpiSyncService::class);
