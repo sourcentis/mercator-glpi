@@ -1,6 +1,8 @@
 <?php
 
-uses(Tests\TestCase::class)->in('Feature', 'Unit');
+use Tests\TestCase;
+
+uses(TestCase::class)->in('Feature', 'Unit');
 
 // ── Fixtures centralisées ─────────────────────────────────────────────────────
 // Définies ici pour éviter toute redéclaration entre fichiers de test.
@@ -11,7 +13,7 @@ uses(Tests\TestCase::class)->in('Feature', 'Unit');
 function glpiComputersFixture(): array
 {
     return json_decode(
-        file_get_contents(__DIR__ . '/Fixtures/glpi_computers.json'),
+        file_get_contents(__DIR__.'/Fixtures/glpi_computers.json'),
         true
     );
 }
@@ -22,7 +24,7 @@ function glpiComputersFixture(): array
 function mercatorWorkstationsFixture(): array
 {
     return json_decode(
-        file_get_contents(__DIR__ . '/Fixtures/mercator_workstations.json'),
+        file_get_contents(__DIR__.'/Fixtures/mercator_workstations.json'),
         true
     )['data'];
 }
@@ -33,7 +35,7 @@ function mercatorWorkstationsFixture(): array
 function mercatorBuildingsFixture(): array
 {
     return json_decode(
-        file_get_contents(__DIR__ . '/Fixtures/mercator_buildings.json'),
+        file_get_contents(__DIR__.'/Fixtures/mercator_buildings.json'),
         true
     )['data'];
 }
@@ -41,7 +43,7 @@ function mercatorBuildingsFixture(): array
 function glpiComputersWithSoftwareFixture(): array
 {
     return json_decode(
-        file_get_contents(__DIR__ . '/Fixtures/glpi_computers_with_software.json'),
+        file_get_contents(__DIR__.'/Fixtures/glpi_computers_with_software.json'),
         true
     );
 }

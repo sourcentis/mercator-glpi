@@ -28,7 +28,7 @@ class RackSyncHandler implements DisambiguatesHomonymNames, ReclaimsStaleRecords
     public function glpiQueryParams(): array
     {
         return [
-            'range'            => '0-999',
+            'range' => '0-999',
             'expand_dropdowns' => 1,
         ];
     }

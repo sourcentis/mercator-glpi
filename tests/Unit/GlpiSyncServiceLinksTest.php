@@ -3,6 +3,7 @@
 use App\Services\Glpi\Contracts\GlpiClientInterface;
 use App\Services\Glpi\GlpiSyncService;
 use App\Services\Mercator\Contracts\MercatorClientInterface;
+use Mockery\MockInterface;
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
 // glpiComputersWithSoftwareFixture() est définie dans tests/Pest.php
@@ -10,7 +11,7 @@ use App\Services\Mercator\Contracts\MercatorClientInterface;
 function mercatorApplicationsFixture(): array
 {
     return json_decode(
-        file_get_contents(__DIR__ . '/../Fixtures/mercator_applications.json'),
+        file_get_contents(__DIR__.'/../Fixtures/mercator_applications.json'),
         true
     )['data'];
 }
@@ -22,19 +23,19 @@ function mercatorApplicationsFixture(): array
  * - getItems('Computer') → liste des computers (sans logiciels)
  * - getItem('Computer', id) → computer individuel avec _softwares
  */
-function linkGlpiMock(array $computers): \Mockery\MockInterface
+function linkGlpiMock(array $computers): MockInterface
 {
     $mock = Mockery::mock(GlpiClientInterface::class);
 
     // Collection sans logiciels (limitation GLPI sur with_softwares en collection)
     $mock->shouldReceive('getItems')
-        ->with('Computer', \Mockery::type('array'))
-        ->andReturn(array_map(fn($c) => ['id' => $c['id'], 'name' => $c['name']], $computers));
+        ->with('Computer', Mockery::type('array'))
+        ->andReturn(array_map(fn ($c) => ['id' => $c['id'], 'name' => $c['name']], $computers));
 
     // Item individuel avec _softwares (appelé pour chaque computer présent dans Mercator)
     foreach ($computers as $computer) {
         $mock->shouldReceive('getItem')
-            ->with('Computer', $computer['id'], \Mockery::type('array'))
+            ->with('Computer', $computer['id'], Mockery::type('array'))
             ->andReturn($computer);
     }
 
@@ -44,10 +45,11 @@ function linkGlpiMock(array $computers): \Mockery\MockInterface
 function linkMercatorMock(
     array $workstations,
     array $applications,
-): \Mockery\MockInterface {
+): MockInterface {
     $mock = Mockery::mock(MercatorClientInterface::class);
     $mock->shouldReceive('getAll')->with('workstations')->andReturn($workstations);
     $mock->shouldReceive('getAll')->with('applications')->andReturn($applications);
+
     return $mock;
 }
 
@@ -69,16 +71,17 @@ it('associe les applications aux workstations correspondantes', function () {
     $mercator->shouldReceive('update')
         ->andReturnUsing(function (string $ep, int $id, array $payload) use (&$updated) {
             $updated[] = compact('id', 'payload');
+
             return [];
         });
 
-    (new GlpiSyncService())->syncLinks(
+    (new GlpiSyncService)->syncLinks(
         linkGlpiMock(glpiComputersWithSoftwareFixture()),
         $mercator,
     );
 
     // PC-DIDIER-01 (Mercator id 10) → Firefox (20) + LibreOffice (21)
-    $ws10 = collect($updated)->first(fn($u) => $u['id'] === 10);
+    $ws10 = collect($updated)->first(fn ($u) => $u['id'] === 10);
     expect($ws10)->not->toBeNull();
     expect($ws10['payload']['applications'])->toContain(20)->toContain(21);
     // Le name est toujours inclus dans le payload (requis par l'API Mercator)
@@ -90,8 +93,8 @@ it('n\'associe pas deux fois le même logiciel', function () {
 
     // Firefox deux fois dans softwares (deux versions différentes du même logiciel)
     $computers = [[
-        'id'       => 42,
-        'name'     => 'PC-DIDIER-01',
+        'id' => 42,
+        'name' => 'PC-DIDIER-01',
         'softwares' => [
             ['softwares_id' => 'Firefox', 'softwareversions_id' => '120.0'],
             ['softwares_id' => 'Firefox', 'softwareversions_id' => '121.0'],
@@ -102,12 +105,13 @@ it('n\'associe pas deux fois le même logiciel', function () {
     $mercator->shouldReceive('update')
         ->andReturnUsing(function (string $ep, int $id, array $payload) use (&$updated) {
             $updated[] = compact('id', 'payload');
+
             return [];
         });
 
-    (new GlpiSyncService())->syncLinks(linkGlpiMock($computers), $mercator);
+    (new GlpiSyncService)->syncLinks(linkGlpiMock($computers), $mercator);
 
-    $ws10   = collect($updated)->first(fn($u) => $u['id'] === 10);
+    $ws10 = collect($updated)->first(fn ($u) => $u['id'] === 10);
     $appIds = $ws10['payload']['applications'];
 
     // Firefox (20) ne doit apparaître qu'une seule fois
@@ -118,23 +122,23 @@ it('ignore un computer dont le poste n\'existe pas dans Mercator', function () {
     // id 999 : ne doit collisionner avec aucun tag ext_refs des fixtures Mercator
     // (mercator_workstations.json contient une entrée taguée {GLPI}99, cf. non-régression ext_refs)
     $computers = [[
-        'id'       => 999,
-        'name'     => 'PC-INCONNU',
+        'id' => 999,
+        'name' => 'PC-INCONNU',
         'softwares' => [['softwares_id' => 'Firefox', 'softwareversions_id' => '120']],
     ]];
 
     $mercator = linkMercatorMock(mercatorWorkstationsFixture(), mercatorApplicationsFixture());
     $mercator->shouldReceive('update')->andReturn([])->zeroOrMoreTimes();
 
-    $stats = (new GlpiSyncService())->syncLinks(linkGlpiMock($computers), $mercator);
+    $stats = (new GlpiSyncService)->syncLinks(linkGlpiMock($computers), $mercator);
 
     expect($stats['updated'])->toBe(0);
 });
 
 it('compte comme skipped les logiciels absents de Mercator', function () {
     $computers = [[
-        'id'       => 42,
-        'name'     => 'PC-DIDIER-01',
+        'id' => 42,
+        'name' => 'PC-DIDIER-01',
         'softwares' => [
             ['softwares_id' => 'Firefox',         'softwareversions_id' => '120'],
             ['softwares_id' => 'LogicielInconnu', 'softwareversions_id' => '1.0'],
@@ -144,7 +148,7 @@ it('compte comme skipped les logiciels absents de Mercator', function () {
     $mercator = linkMercatorMock(mercatorWorkstationsFixture(), mercatorApplicationsFixture());
     $mercator->shouldReceive('update')->andReturn([]);
 
-    $stats = (new GlpiSyncService())->syncLinks(linkGlpiMock($computers), $mercator);
+    $stats = (new GlpiSyncService)->syncLinks(linkGlpiMock($computers), $mercator);
 
     // Firefox résolu, LogicielInconnu ignoré
     expect($stats['updated'])->toBe(1);
@@ -155,7 +159,7 @@ it('ne fait aucune écriture en mode dry-run', function () {
     $mercator = linkMercatorMock(wsWithNewPC(), mercatorApplicationsFixture());
     $mercator->shouldNotReceive('update');
 
-    (new GlpiSyncService())->syncLinks(
+    (new GlpiSyncService)->syncLinks(
         linkGlpiMock(glpiComputersWithSoftwareFixture()),
         $mercator,
         dryRun: true,
@@ -167,7 +171,7 @@ it('retourne les statistiques correctes', function () {
     $mercator->shouldReceive('update')->andReturn([]);
 
     // 2 computers avec logiciels connus → 2 workstations mises à jour
-    $stats = (new GlpiSyncService())->syncLinks(
+    $stats = (new GlpiSyncService)->syncLinks(
         linkGlpiMock(glpiComputersWithSoftwareFixture()),
         $mercator,
     );
@@ -199,7 +203,7 @@ it('matche le Computer à sa workstation via ext_refs même si elle a été reno
 
     // Aucun logiciel : pas de PUT attendu, on vérifie juste qu'aucune erreur ne survient
     // et que le Computer est bien résolu (pas de crash / pas de skip prématuré).
-    (new GlpiSyncService())->syncLinks(linkGlpiMock($computers), $mercator);
+    (new GlpiSyncService)->syncLinks(linkGlpiMock($computers), $mercator);
 
     expect($updated)->toBeEmpty(); // pas de logiciel → pas de PUT, mais pas d'exception non plus
 });
@@ -226,7 +230,7 @@ it('matche un logiciel à son application via ext_refs (softwares_id numérique)
             return [];
         });
 
-    (new GlpiSyncService())->syncLinks(linkGlpiMock($computers), $mercator);
+    (new GlpiSyncService)->syncLinks(linkGlpiMock($computers), $mercator);
 
     expect($updated[10]['applications'])->toBe([77]);
 });
@@ -253,7 +257,7 @@ it('distingue deux Software GLPI homonymes via ext_refs (softwares_id numérique
             return [];
         });
 
-    (new GlpiSyncService())->syncLinks(linkGlpiMock($computers), $mercator);
+    (new GlpiSyncService)->syncLinks(linkGlpiMock($computers), $mercator);
 
     expect($updated[10]['applications'])->toBe([200]);
     expect($updated[13]['applications'])->toBe([201]);
@@ -283,7 +287,7 @@ it('ne matche jamais une application taguée {GLPI-Appliance} via l\'index {GLPI
             return [];
         });
 
-    (new GlpiSyncService())->syncLinks(linkGlpiMock($computers), $mercator);
+    (new GlpiSyncService)->syncLinks(linkGlpiMock($computers), $mercator);
 
     expect($updated[10]['applications'])->toBe([20]);
     expect($updated[10]['applications'])->not->toContain(500);
@@ -308,7 +312,7 @@ it('retombe sur le nom sans planter quand softwares_id n\'est pas numérique', f
             return [];
         });
 
-    (new GlpiSyncService())->syncLinks(linkGlpiMock($computers), $mercator);
+    (new GlpiSyncService)->syncLinks(linkGlpiMock($computers), $mercator);
 
     expect($updated[10]['applications'])->toBe([20]);
 });
@@ -326,7 +330,7 @@ it('appelle getItem(Computer) avec expand_dropdowns=0 et with_softwares=1', func
     $mercator = linkMercatorMock(mercatorWorkstationsFixture(), mercatorApplicationsFixture());
     $mercator->shouldReceive('update')->andReturn([])->zeroOrMoreTimes();
 
-    (new GlpiSyncService())->syncLinks($glpi, $mercator);
+    (new GlpiSyncService)->syncLinks($glpi, $mercator);
 });
 
 it('le payload PUT ne contient que name et applications', function () {
@@ -342,7 +346,7 @@ it('le payload PUT ne contient que name et applications', function () {
 
     $computers = [['id' => 42, 'name' => 'PC-DIDIER-01', 'softwares' => [['softwares_id' => 'Firefox']]]];
 
-    (new GlpiSyncService())->syncLinks(linkGlpiMock($computers), $mercator);
+    (new GlpiSyncService)->syncLinks(linkGlpiMock($computers), $mercator);
 
     expect(array_keys($updated[10]))->toEqualCanonicalizing(['name', 'applications']);
 });
@@ -366,7 +370,7 @@ it('compte une erreur PUT et continue pour les workstations suivantes', function
             return [];
         });
 
-    $stats = (new GlpiSyncService())->syncLinks(linkGlpiMock($computers), $mercator);
+    $stats = (new GlpiSyncService)->syncLinks(linkGlpiMock($computers), $mercator);
 
     expect($stats['errors'])->toBe(1);
     expect($stats['updated'])->toBe(1);

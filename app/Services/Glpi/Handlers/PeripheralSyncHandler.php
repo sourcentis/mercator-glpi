@@ -29,8 +29,8 @@ class PeripheralSyncHandler implements DisambiguatesHomonymNames, ReclaimsStaleR
     public function glpiQueryParams(): array
     {
         return [
-            'range'             => '0-999',
-            'expand_dropdowns'  => 1,
+            'range' => '0-999',
+            'expand_dropdowns' => 1,
             'with_networkports' => 1,
         ];
     }
