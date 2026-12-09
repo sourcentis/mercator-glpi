@@ -4,12 +4,14 @@ namespace App\Services\Glpi\Mappers;
 
 use App\Services\Glpi\Mappers\Concerns\AppendsUnmappedFields;
 use App\Services\Glpi\Mappers\Concerns\MapsInfocomLifecycle;
+use App\Services\Glpi\Mappers\Concerns\MapsOwnership;
 use App\Services\Glpi\Mappers\Concerns\ResolvesGlpiLocationName;
 
 class WorkstationMapper
 {
     use AppendsUnmappedFields;
     use MapsInfocomLifecycle;
+    use MapsOwnership;
     use ResolvesGlpiLocationName;
 
     /**
@@ -26,7 +28,7 @@ class WorkstationMapper
 
         $payload = array_filter([
             'name' => $item['name'],
-            'description' => $this->buildDescription($item, [
+            'description' => $this->buildDescription($item, [...$this->ownershipSourceFields(),
                 'computertypes_id', 'manufacturers_id', 'computermodels_id', 'serial',
                 'operatingsystems_id', 'states_id', 'users_id', 'locations_id', 'ram', 'date_last_boot',
             ]),
@@ -64,7 +66,7 @@ class WorkstationMapper
         $payload['building_id'] = $building['id'] ?? null;
         $payload['site_id'] = $building['site_id'] ?? null;
 
-        return $payload;
+        return $this->applyOwnership($payload, $item, $context);
     }
 
     // -------------------------------------------------------------------------

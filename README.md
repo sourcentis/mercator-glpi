@@ -19,6 +19,7 @@
   - [Configuration côté Mercator](#configuration-côté-mercator)
   - [Périmètre Mercator](#périmètre-mercator)
   - [Plusieurs instances GLPI vers un même Mercator](#plusieurs-instances-glpi-vers-un-même-mercator)
+  - [Compatibilité Mercator](#compatibilité-mercator)
 - [Utilisation](#utilisation)
   - [Synchronisation complète](#synchronisation-complète)
   - [Ordre d'exécution et dépendances](#ordre-dexécution-et-dépendances)
@@ -27,6 +28,7 @@
   - [Exemples de commandes courantes](#exemples-de-commandes-courantes)
 - [Types d'actifs synchronisés](#types-dactifs-synchronisés)
   - [Tableau de correspondance GLPI → Mercator](#tableau-de-correspondance-glpi--mercator)
+  - [Entités propriétaire et responsable](#entités-propriétaire-et-responsable)
   - [Détail des champs par type](#détail-des-champs-par-type)
   - [Liens VM ↔ serveur physique](#liens-serveur-logique-vm--serveur-physique-glpi_sync_vm_links)
   - [Membres des clusters](#membres-des-clusters-cluster_links)
@@ -64,6 +66,8 @@ Le connecteur repose sur le patron **Strategy** : chaque type d'actif est géré
 GlpiSyncCommand              — Commande CLI (glpi:sync), options, affichage
 GlpiSyncService              — Orchestration : récupération, filtrage, création/mise à jour
   ├── SyncHandler             — Interface de chaque type d'actif
+  │   ├── EntitySyncHandler                 → endpoint: entities (tag {GLPI-Entity})
+  │   ├── GroupSyncHandler                  → endpoint: entities (tag {GLPI-Group})
   │   ├── WorkstationSyncHandler            → endpoint: workstations
   │   ├── ApplicationSyncHandler            → endpoint: applications
   │   ├── PeripheralSyncHandler             → endpoint: peripherals
@@ -210,6 +214,11 @@ Copiez `.env.sample` vers `.env` et renseignez les valeurs :
 | `GLPI_NETWORK_DEVICE_TYPES_PHYSICAL_SECURITY_DEVICES` | _(vide)_ | Noms ou IDs de `networkequipmenttypes` routés vers `physical-security-devices` ; vide = désactivé                                                                         | `Caméra IP`                                            |
 | `GLPI_NETWORK_DEVICE_TYPES_STORAGE_DEVICES` | _(vide)_ | Noms ou IDs de `networkequipmenttypes` routés vers `storage-devices` ; vide = désactivé                                                                                   | `Baie de stockage`                                     |
 | `GLPI_DOMAIN_TYPES` | _(vide)_ | Noms ou IDs de `domaintypes` autorisés pour les `Domain` ; vide = tous                                                                                                    | `Interne,Externe`                                      |
+| `GLPI_SYNC_ENTITIES` | `true` | Synchronise les entités GLPI vers les Entités Mercator, en tête de la synchronisation complète (voir [Entités propriétaire et responsable](#entités-propriétaire-et-responsable)) | `false` |
+| `GLPI_SYNC_GROUPS` | `true` | Synchronise les groupes GLPI assignables vers les Entités Mercator, juste après les entités | `false` |
+| `GLPI_GROUPS` | _(vide)_ | Noms, chemins complets ou IDs des groupes GLPI synchronisés ; vide = tous les groupes assignables (`is_assign`) | `DSI,Support > Réseau` |
+| `GLPI_OWNER_SOURCE` | `entity` | Source de `owner_id` : `entity` (entité GLPI de l'objet) ou `none` (champ non envoyé) | `none` |
+| `GLPI_RESPONSIBLE_SOURCE` | `group` | Source de `responsible_id` : `group` (groupe technique `groups_id_tech`) ou `none` (champ non envoyé) | `none` |
 | `GLPI_SOFTWARE_CATEGORIES` | _(vide)_ | Noms ou IDs de `softwarecategories` autorisés pour les `Software` ; vide = toutes                                                                                        | `Bureautique,Navigateur`                               |
 | `MERCATOR_URL` | — | URL de base de l'instance Mercator (sans slash final)                                                                                                                     | `https://mercator.acme.fr`                             |
 | `MERCATOR_LOGIN` | — | Email du compte Mercator utilisé pour l'API                                                                                                                               | `sync@acme.fr`                                         |
@@ -233,7 +242,7 @@ Le connecteur utilise par défaut l'**API GLPI v2** (« High-Level API », `/api
 
 #### 2. Créer un compte de service GLPI
 
-Créez un compte GLPI dédié (ex. `svc-mercator`) avec un mot de passe, et rattachez-lui un **profil disposant des droits de lecture** sur les types synchronisés (Ordinateurs, Logiciels, Périphériques, Téléphones, Matériels réseau, Baies, Appliances, Certificats, Clusters, Domaines, Bases de données, Lieux) sur les entités concernées. Le connecteur utilise le **profil par défaut** de ce compte.
+Créez un compte GLPI dédié (ex. `svc-mercator`) avec un mot de passe, et rattachez-lui un **profil disposant des droits de lecture** sur les types synchronisés (Ordinateurs, Logiciels, Périphériques, Téléphones, Matériels réseau, Baies, Appliances, Certificats, Clusters, Domaines, Bases de données, Lieux, **Entités et Groupes**) sur les entités concernées. Le connecteur utilise le **profil par défaut** de ce compte.
 
 Pour la récupération des adresses IP (voir [API GLPI v2](#api-glpi-v2--différences-et-limites)), ce profil doit aussi avoir le droit de **lecture sur les Agents** (Administration → Profils → *profil* → onglet Administration → ligne *Agent* → *Lire*). ⚠️ Dans une installation standard, **seul le profil Super-Admin** a ce droit (pas même Admin) : pensez à l'ajouter au profil du compte de service. Sans lui, la synchronisation se poursuit sans IP et un avertissement est journalisé (`Agents d'inventaire illisibles`).
 
@@ -312,7 +321,7 @@ Correspondance des ressources : `Computer`, `NetworkEquipment`, `Phone`, `Periph
 
 ### Configuration côté Mercator
 
-Le compte Mercator utilisé doit disposer des droits d'écriture (création + modification) sur tous les endpoints synchronisés. Aucune configuration supplémentaire n'est requise côté Mercator.
+Le compte Mercator utilisé doit disposer des droits d'écriture (création + modification) sur tous les endpoints synchronisés, y compris **lecture, création et modification des Entités** (`entities`) pour les types `entities` / `groups` et la résolution de `owner_id` / `responsible_id`. Aucune configuration supplémentaire n'est requise côté Mercator.
 
 ### Périmètre Mercator
 
@@ -387,6 +396,20 @@ Avec cette configuration, les conflits du tableau ci-dessus ne peuvent plus se p
 
 ---
 
+### Compatibilité Mercator
+
+`owner_id` (Entité propriétaire) et `responsible_id` (Entité responsable) n'existent que dans **Mercator ≥ la version de décembre 2026** (migration `add_owner_responsible_entities`, qui renomme aussi `workstations.entity_id` en `owner_id` et `applications.entity_resp_id` / `databases.entity_resp_id` en `responsible_id`). Cette version recommandée est la seule où le responsable d'un objet est synchronisé sous forme d'Entité.
+
+Le connecteur détecte la version **endpoint par endpoint**, sans requête supplémentaire, à partir des objets Mercator qu'il charge déjà : l'API Mercator renvoie toutes les colonnes de chaque objet.
+
+| Mercator | Comportement |
+|---|---|
+| Récent (`owner_id` / `responsible_id` présents) | `owner_id` et `responsible_id` renseignés (voir [Entités propriétaire et responsable](#entités-propriétaire-et-responsable)) ; plus de `responsible` texte sur `peripherals` / `applications` |
+| Ancien (clés absentes) | Comportement antérieur : `responsible` texte ← technicien (`users_id_tech`) sur `peripherals` / `applications`, technicien et groupes techniques dans `description` ; warning une fois par endpoint : `Mercator ne gère pas owner_id / responsible_id : mettez Mercator à jour` |
+| Endpoint vide (rien à inspecter) | Résultat d'un autre endpoint du même run ; à défaut, version récente supposée (log info). L'API Mercator n'expose pas sa version. |
+
+Cette compatibilité est **temporaire** et sera retirée dans une version ultérieure du connecteur (prévue en juin 2027, cf. CHANGELOG) : mettez Mercator à jour.
+
 ## Utilisation
 
 ### Synchronisation complète
@@ -402,6 +425,8 @@ Lance la synchronisation de tous les types dans l'ordre recommandé (voir ci-des
 Certains types doivent être synchronisés avant d'autres pour que les liens et résolutions de FK fonctionnent correctement :
 
 ```
+ 0a. entities                   → crée les Entités Mercator depuis les entités GLPI (owner_id des types suivants) — GLPI_SYNC_ENTITIES
+ 0b. groups                     → crée les Entités Mercator depuis les groupes GLPI assignables (responsible_id) — GLPI_SYNC_GROUPS
  1. sites                       → crée les sites Mercator (racines des locations GLPI)
  2. locations                   → crée les buildings Mercator (building_id/site_id utilisés par les autres types)
  3. racks                       → crée les bays Mercator (bay_id résolu par network_devices/routers/physical_security_devices/storage_devices ci-dessous)
@@ -427,6 +452,8 @@ Certains types doivent être synchronisés avant d'autres pour que les liens et 
 
 Cet ordre est appliqué automatiquement lors de la synchronisation complète (`php application glpi:sync`).
 
+`entities` et `groups` passent en premier parce que tous les types suivants y résolvent leur `owner_id` / `responsible_id`. Un run partiel (`--type=workstations`) ne les resynchronise pas : il utilise les Entités Mercator déjà créées par un run précédent. `GLPI_SYNC_ENTITIES=false` / `GLPI_SYNC_GROUPS=false` les retire de la synchronisation complète ; un `--type=entities` explicite les exécute quand même.
+
 `vm_links` n'est **pas** une valeur `--type` sélectionnable : contrairement aux autres étapes ci-dessus, c'est un service distinct (`VmLinkSyncService`), invoqué automatiquement par `GlpiSyncCommand` après la boucle des types, uniquement si `GLPI_SYNC_VM_LINKS=true` **et** que `logical_servers` et `physical_servers` ont tous les deux été synchronisés dans ce run (synchronisation complète, ou `--type=logical_servers --type=physical_servers` explicite). Dans les autres cas (ex. `--type=workstations` seul), l'étape est silencieusement ignorée (log info), sans erreur.
 
 `certificates`, `clusters`, `databases`, `database_links` et `cluster_links` ne font **pas** partie de la synchronisation complète par défaut : ils ne sont exécutés que si on les demande explicitement via `--type=certificates` / `--type=clusters` / `--type=databases` / `--type=database_links` / `--type=cluster_links`.
@@ -434,6 +461,8 @@ Cet ordre est appliqué automatiquement lors de la synchronisation complète (`p
 ### Synchronisation par type
 
 ```bash
+php application glpi:sync --type=entities         # entités GLPI → Entités Mercator
+php application glpi:sync --type=groups           # groupes GLPI assignables → Entités Mercator
 php application glpi:sync --type=sites
 php application glpi:sync --type=locations
 php application glpi:sync --type=applications
@@ -504,6 +533,8 @@ php application glpi:sync --type=logical_servers --type=physical_servers
 
 | Option `--type` | Source GLPI | Endpoint Mercator | Nature |
 |---|---|---|---|
+| `entities` | `Entity` (entité configurée et descendantes) | `entities` (tag `{GLPI-Entity}<id>`) | référentiel |
+| `groups` | `Group` (assignables, filtrés par `GLPI_GROUPS`) | `entities` (tag `{GLPI-Group}<id>`) | référentiel |
 | `sites` | `Location` (racines, sans parent) | `sites` | actifs |
 | `locations` | `Location` | `buildings` | actifs |
 | `applications` | `Software` | `applications` | actifs |
@@ -528,7 +559,61 @@ php application glpi:sync --type=logical_servers --type=physical_servers
 | `database_links` | `DatabaseInstance.itemtype`/`items_id` (hôte, itemtype=Computer uniquement, pas dans la sync complète par défaut) | `databases.logical_servers` | liens |
 | `cluster_links` | `Item_Cluster` (itemtype=Computer uniquement, pas dans la sync complète par défaut, API v1 uniquement) | `clusters.logical_servers`, `clusters.physical_servers` | liens |
 
+### Entités propriétaire et responsable
+
+Les Entités Mercator (`entities`) sont alimentées par les **entités** et les **groupes** GLPI, puis référencées par les autres objets :
+
+- `owner_id` (Entité propriétaire ou bénéficiaire) ← entité GLPI de l'objet (`entities_id`) → Entité taguée `{GLPI-Entity}<id>` ;
+- `responsible_id` (Entité responsable de l'administration) ← groupe technique GLPI (`groups_id_tech`) → Entité taguée `{GLPI-Group}<id>`.
+
+| Type | `owner_id` | `responsible_id` |
+|---|---|---|
+| `workstations`, `logical_servers`, `physical_servers` | oui | oui |
+| `peripherals`, `phones` | oui | oui |
+| `network_devices`, `routers`, `wifi_terminals`, `physical_security_devices`, `storage_devices` | oui | oui |
+| `racks` (`bays`), `clusters`, `databases` | oui | oui |
+| `applications` (Software), `appliances` en mode `applications` | oui | oui |
+| `appliances` en mode `activities` | non | non : `responsible` reste en texte (technicien) |
+| `sites`, `locations` (`buildings`) | oui (entité de la Location) | non : pas de groupe technique sur une Location |
+| `certificates`, `domains` | non : pas de champ côté Mercator | |
+
+Règles :
+
+- **Résolution par tag uniquement**, jamais par nom : l'Entité doit avoir été créée par `entities` / `groups` (même run ou run précédent). Introuvable : la valeur envoyée est `null`, avec un warning (une fois par valeur) — l'Entité n'est jamais créée à la volée.
+- **Clé toujours envoyée**, même `null`, pour que la suppression d'un groupe ou le déplacement d'un objet dans une autre entité GLPI soient répercutés. `GLPI_OWNER_SOURCE=none` / `GLPI_RESPONSIBLE_SOURCE=none` retirent la clé du payload : la valeur Mercator est alors laissée intacte.
+- **Plusieurs groupes techniques** (GLPI 11) : le premier par id GLPI est retenu, les autres sont listés dans `description` (« Autres groupes techniques »).
+- **Technicien** (`users_id_tech`) : il n'est plus envoyé dans `responsible` mais ajouté à `description` (« Technicien responsable »), pour ne pas lier l'objet à une personne. Exception : les bases de données, dont la description n'est pas synchronisée.
+- **API v2** : seul le nom propre du groupe technique est exposé ; un nom porté par plusieurs groupes GLPI est ambigu et donne `responsible_id = null` (warning).
+- **Périmètre** : seules les Entités du périmètre cible (`--perimeter`) sont utilisées.
+
 ### Détail des champs par type
+
+#### Entités (`Entity` → `entities`, tag `{GLPI-Entity}<id>`)
+
+| Champ GLPI | Champ Mercator |
+|---|---|
+| `name` | `name` (chemin complet `completename` si le nom est déjà pris par une autre entité GLPI, ou s'il fait moins de 3 caractères ; tronqué à 64 caractères) |
+| `comment` | `description` |
+| Adresse, code postal, ville, région, pays, site web, téléphone, fax, e-mail, SIRET | sérialisés dans `description` |
+| `entities_id` (entité parente) | `parent_entity_id` (résolu par tag `{GLPI-Entity}`) |
+
+> Les entités sont traitées par profondeur croissante (`level`) : un parent est toujours créé avant ses enfants. Avec `GLPI_ENTITY_ID` / `--entity`, seules l'entité configurée et ses descendantes sont synchronisées ; l'entité racine GLPI (id 0) l'est comme les autres si elle est dans ce périmètre.
+>
+> **Homonymes** : GLPI accepte deux entités de même nom dans des branches différentes, Mercator non (nom unique par périmètre). La seconde prend son chemin complet (`Racine > Filiale B > Comptabilité`), avec un warning.
+>
+> **Jamais de suppression** : une Entité Mercator peut être référencée par des objets d'autres sources ou saisis à la main, et sa suppression mettrait leurs `owner_id` / `responsible_id` à `null`. Une Entité dont l'entité GLPI a disparu est laissée en place et signalée (`entité GLPI disparue`) ; ce signalement est désactivé avec `--entity`, où une source absente peut simplement être hors périmètre. Le champ `type` n'est pas envoyé (vide à la création, une saisie manuelle n'est pas écrasée).
+
+#### Groupes (`Group` → `entities`, tag `{GLPI-Group}<id>`)
+
+| Champ GLPI | Champ Mercator |
+|---|---|
+| `name` | `name` (mêmes règles que les entités) |
+| `comment` | `description` |
+| `groups_id` (groupe parent) | `parent_entity_id` (résolu par tag `{GLPI-Group}` ; `null` si le parent n'est pas synchronisé) |
+
+> Seuls les groupes **assignables** (`is_assign = 1`, « Peut être assigné » ; `maybe_assigned` en API v2 ≥ 2.3) sont synchronisés : ce sont eux qui peuvent être groupe technique d'un objet. `GLPI_GROUPS` restreint encore la liste (noms, chemins complets ou IDs).
+>
+> Un groupe et une entité GLPI **homonymes** sont réconciliés sur la **même** Entité Mercator (repli par nom), qui cumule les deux tags (`{GLPI-Entity}4|{GLPI-Group}7`) : c'est voulu. Les deux types ont des tags distincts, la réconciliation de l'un ignore donc les Entités de l'autre. Comme pour les entités, aucune Entité n'est supprimée (`groupe GLPI disparu`).
 
 #### Sites (`Location` racine → `sites`)
 
@@ -537,6 +622,7 @@ php application glpi:sync --type=logical_servers --type=physical_servers
 | `name` | `name` |
 | `comment` | `description` |
 | Champs non mappés | sérialisés dans `description` |
+| `entities_id` (entité GLPI) | `owner_id` (Entité Mercator taguée `{GLPI-Entity}<id>`, voir [Entités propriétaire et responsable](#entités-propriétaire-et-responsable)) |
 
 > Seules les `Location` GLPI sans parent (`locations_id` vide ou `0`) deviennent un Site Mercator. Les `Location` (`buildings`) racines pointent vers le Site créé pour la même racine — **synchroniser `sites` avant `locations`.**
 
@@ -548,6 +634,7 @@ php application glpi:sync --type=logical_servers --type=physical_servers
 | `comment` | `description` |
 | `locations_id` (location parente) | `building_id` (résolution par nom) ; hérite aussi `site_id` du parent (ou du Site racine si la Location est elle-même une racine) |
 | Champs non mappés (adresse, ville…) | sérialisés dans `description` |
+| `entities_id` (entité GLPI) | `owner_id` (Entité Mercator taguée `{GLPI-Entity}<id>`, voir [Entités propriétaire et responsable](#entités-propriétaire-et-responsable)) |
 
 > Les bâtiments créés ici servent de référence pour résoudre `building_id` et `site_id` dans tous les autres types d'actifs (workstations, physical-switches…). **Synchroniser `sites` puis `locations` en premier.**
 >
@@ -561,7 +648,9 @@ php application glpi:sync --type=logical_servers --type=physical_servers
 | `comment` | `description` |
 | `manufacturers_id` | `vendor` + `editor` |
 | `softwarecategories_id` | `type` |
-| `users_id_tech` | `responsible` |
+| `entities_id` (entité GLPI) | `owner_id` (Entité Mercator taguée `{GLPI-Entity}<id>`, voir [Entités propriétaire et responsable](#entités-propriétaire-et-responsable)) |
+| `groups_id_tech` (groupe technique ; le premier par id GLPI s'il y en a plusieurs) | `responsible_id` (Entité Mercator taguée `{GLPI-Group}<id>`) ; les autres groupes vont dans `description` |
+| `users_id_tech` (technicien) | `description` (« Technicien responsable ») |
 | `date` | `install_date` |
 
 > Le champ Mercator `applications.name` est limité à 64 caractères : un nom de logiciel GLPI plus long est automatiquement tronqué à 64 caractères avant envoi (évite un rejet HTTP 422 "max characters"). `product` conserve le nom GLPI complet, non tronqué. La troncature est journalisée en `LOG_LEVEL=debug`.
@@ -578,7 +667,7 @@ php application glpi:sync --type=logical_servers --type=physical_servers
 |---|---|
 | `name` | `name` |
 | `comment` | `description` |
-| `users_id_tech` | `responsible` |
+| `users_id_tech` | `responsible` (texte, inchangé : pas de `owner_id` / `responsible_id` sur les activités Mercator) |
 
 #### Routage configurable des Appliances (`GLPI_APPLIANCE_MERCATOR_ENDPOINT`, issue #12)
 
@@ -598,7 +687,9 @@ En mode `applications`, le payload mappé est :
 | `name` | `name` (tronqué à 64 caractères, cf. troncature `Software` ci-dessus) |
 | `comment` | `description` |
 | `appliancetypes_id` | `type` |
-| `users_id_tech` | `responsible` |
+| `entities_id` (entité GLPI) | `owner_id` (Entité Mercator taguée `{GLPI-Entity}<id>`, voir [Entités propriétaire et responsable](#entités-propriétaire-et-responsable)) |
+| `groups_id_tech` (groupe technique ; le premier par id GLPI s'il y en a plusieurs) | `responsible_id` (Entité Mercator taguée `{GLPI-Group}<id>`) ; les autres groupes vont dans `description` |
+| `users_id_tech` (technicien) | `description` (« Technicien responsable ») |
 | `_infocoms.use_date` | `install_date` (date de mise en service) |
 
 `vendor` et `editor` ne sont **pas** mappés : l'itemtype GLPI `Appliance` n'a pas de champ `manufacturers_id` (contrairement à `Software`).
@@ -639,6 +730,9 @@ La date de mise en service vient de l'onglet Infocom de l'Appliance (issue #19),
 | `_infocoms.decommission_date` | `end_of_life_date` (date de réforme) |
 | `_infocoms.value` | `fin_value` |
 | `"GLPI"` | `update_source` |
+| `entities_id` (entité GLPI) | `owner_id` (Entité Mercator taguée `{GLPI-Entity}<id>`, voir [Entités propriétaire et responsable](#entités-propriétaire-et-responsable)) |
+| `groups_id_tech` (groupe technique ; le premier par id GLPI s'il y en a plusieurs) | `responsible_id` (Entité Mercator taguée `{GLPI-Group}<id>`) ; les autres groupes vont dans `description` |
+| `users_id_tech` (technicien) | `description` (« Technicien responsable ») |
 
 > **Infocom (issue #19)** : les dates de cycle de vie (mise en service, fin de garantie, réforme) sont lues dans l'onglet « Informations financières et administratives » de chaque actif. `with_infocoms` n'étant pas fiable sur les requêtes de collection, l'Infocom est récupéré item par item (un appel API supplémentaire par équipement). Infocom ne stocke pas de date de fin de garantie : elle est calculée comme dans GLPI (`warranty_date` + `warranty_duration` mois). Une date absente côté GLPI n'est jamais envoyée, pour ne pas écraser une saisie manuelle dans Mercator. Ces champs nécessitent Mercator ≥ la version qui ajoute le bloc « Cycle de vie » aux équipements.
 
@@ -658,6 +752,9 @@ La date de mise en service vient de l'onglet Infocom de l'Appliance (issue #19),
 | `_infocoms.warranty_date` + `warranty_duration` | `warranty_end_date` (calculée comme GLPI) |
 | `_infocoms.decommission_date` | `end_of_life_date` (date de réforme) |
 | Champs non mappés (statut…) | sérialisés dans `description` |
+| `entities_id` (entité GLPI) | `owner_id` (Entité Mercator taguée `{GLPI-Entity}<id>`, voir [Entités propriétaire et responsable](#entités-propriétaire-et-responsable)) |
+| `groups_id_tech` (groupe technique ; le premier par id GLPI s'il y en a plusieurs) | `responsible_id` (Entité Mercator taguée `{GLPI-Group}<id>`) ; les autres groupes vont dans `description` |
+| `users_id_tech` (technicien) | `description` (« Technicien responsable ») |
 
 #### Équipements réseau — routeurs (`NetworkEquipment` → `physical-routers`)
 
@@ -676,6 +773,9 @@ Filtré par `GLPI_NETWORK_DEVICE_TYPES_ROUTERS` (opt-in, vide = aucun équipemen
 | `_infocoms.use_date` | `install_date` (date de mise en service) |
 | `_infocoms.warranty_date` + `warranty_duration` | `warranty_end_date` (calculée comme GLPI) |
 | `_infocoms.decommission_date` | `end_of_life_date` (date de réforme) |
+| `entities_id` (entité GLPI) | `owner_id` (Entité Mercator taguée `{GLPI-Entity}<id>`, voir [Entités propriétaire et responsable](#entités-propriétaire-et-responsable)) |
+| `groups_id_tech` (groupe technique ; le premier par id GLPI s'il y en a plusieurs) | `responsible_id` (Entité Mercator taguée `{GLPI-Group}<id>`) ; les autres groupes vont dans `description` |
+| `users_id_tech` (technicien) | `description` (« Technicien responsable ») |
 
 #### Équipements réseau — bornes Wifi (`NetworkEquipment` → `wifi-terminals`)
 
@@ -694,6 +794,9 @@ Filtré par `GLPI_NETWORK_DEVICE_TYPES_WIFI_TERMINALS` (opt-in, vide = aucun éq
 | `_infocoms.use_date` | `install_date` (date de mise en service) |
 | `_infocoms.warranty_date` + `warranty_duration` | `warranty_end_date` (calculée comme GLPI) |
 | `_infocoms.decommission_date` | `end_of_life_date` (date de réforme) |
+| `entities_id` (entité GLPI) | `owner_id` (Entité Mercator taguée `{GLPI-Entity}<id>`, voir [Entités propriétaire et responsable](#entités-propriétaire-et-responsable)) |
+| `groups_id_tech` (groupe technique ; le premier par id GLPI s'il y en a plusieurs) | `responsible_id` (Entité Mercator taguée `{GLPI-Group}<id>`) ; les autres groupes vont dans `description` |
+| `users_id_tech` (technicien) | `description` (« Technicien responsable ») |
 
 #### Équipements réseau — dispositifs de sécurité physique (`NetworkEquipment` → `physical-security-devices`)
 
@@ -713,6 +816,9 @@ Filtré par `GLPI_NETWORK_DEVICE_TYPES_PHYSICAL_SECURITY_DEVICES` (opt-in, vide 
 | `_infocoms.use_date` | `install_date` (date de mise en service) |
 | `_infocoms.warranty_date` + `warranty_duration` | `warranty_end_date` (calculée comme GLPI) |
 | `_infocoms.decommission_date` | `end_of_life_date` (date de réforme) |
+| `entities_id` (entité GLPI) | `owner_id` (Entité Mercator taguée `{GLPI-Entity}<id>`, voir [Entités propriétaire et responsable](#entités-propriétaire-et-responsable)) |
+| `groups_id_tech` (groupe technique ; le premier par id GLPI s'il y en a plusieurs) | `responsible_id` (Entité Mercator taguée `{GLPI-Group}<id>`) ; les autres groupes vont dans `description` |
+| `users_id_tech` (technicien) | `description` (« Technicien responsable ») |
 
 #### Équipements réseau — dispositifs de stockage (`NetworkEquipment` → `storage-devices`)
 
@@ -732,6 +838,9 @@ Filtré par `GLPI_NETWORK_DEVICE_TYPES_STORAGE_DEVICES` (opt-in, vide = aucun é
 | `_infocoms.use_date` | `install_date` (date de mise en service) |
 | `_infocoms.warranty_date` + `warranty_duration` | `warranty_end_date` (calculée comme GLPI) |
 | `_infocoms.decommission_date` | `end_of_life_date` (date de réforme) |
+| `entities_id` (entité GLPI) | `owner_id` (Entité Mercator taguée `{GLPI-Entity}<id>`, voir [Entités propriétaire et responsable](#entités-propriétaire-et-responsable)) |
+| `groups_id_tech` (groupe technique ; le premier par id GLPI s'il y en a plusieurs) | `responsible_id` (Entité Mercator taguée `{GLPI-Group}<id>`) ; les autres groupes vont dans `description` |
+| `users_id_tech` (technicien) | `description` (« Technicien responsable ») |
 
 #### Baies (`Rack` → `bays`)
 
@@ -740,6 +849,9 @@ Filtré par `GLPI_NETWORK_DEVICE_TYPES_STORAGE_DEVICES` (opt-in, vide = aucun é
 | `name` | `name` |
 | `comment` | `description` |
 | `locations_id` | `building_id` + `site_id` (résolution par nom) |
+| `entities_id` (entité GLPI) | `owner_id` (Entité Mercator taguée `{GLPI-Entity}<id>`, voir [Entités propriétaire et responsable](#entités-propriétaire-et-responsable)) |
+| `groups_id_tech` (groupe technique ; le premier par id GLPI s'il y en a plusieurs) | `responsible_id` (Entité Mercator taguée `{GLPI-Group}<id>`) ; les autres groupes vont dans `description` |
+| `users_id_tech` (technicien) | `description` (« Technicien responsable ») |
 
 #### Certificats (`Certificate` → `certificates`)
 
@@ -761,6 +873,9 @@ Filtré par `GLPI_NETWORK_DEVICE_TYPES_STORAGE_DEVICES` (opt-in, vide = aucun é
 | `clustertypes_id` | `type` |
 | `states_id` | `status` |
 | `"GLPI"` | `update_source` |
+| `entities_id` (entité GLPI) | `owner_id` (Entité Mercator taguée `{GLPI-Entity}<id>`, voir [Entités propriétaire et responsable](#entités-propriétaire-et-responsable)) |
+| `groups_id_tech` (groupe technique ; le premier par id GLPI s'il y en a plusieurs) | `responsible_id` (Entité Mercator taguée `{GLPI-Group}<id>`) ; les autres groupes vont dans `description` |
+| `users_id_tech` (technicien) | `description` (« Technicien responsable ») |
 
 #### Bases de données (`Database` → `databases`)
 
@@ -770,6 +885,8 @@ Filtré par `GLPI_NETWORK_DEVICE_TYPES_STORAGE_DEVICES` (opt-in, vide = aucun é
 | `DatabaseInstance.databaseinstancetypes_id` (via `databaseinstances_id`) | `type` |
 | Infocom de la `Database` : `use_date`, à défaut celui de sa `DatabaseInstance` | `install_date` |
 | `"GLPI"` | `update_source` |
+| `entities_id` (entité GLPI) | `owner_id` (Entité Mercator taguée `{GLPI-Entity}<id>`, voir [Entités propriétaire et responsable](#entités-propriétaire-et-responsable)) |
+| `groups_id_tech` (groupe technique ; le premier par id GLPI s'il y en a plusieurs) | `responsible_id` (Entité Mercator taguée `{GLPI-Group}<id>`) ; les autres groupes vont dans `description` |
 
 Une `Database` GLPI ne porte pas directement son type de technologie (MariaDB, PostgreSQL, Oracle…) : celui-ci vit sur la `DatabaseInstance` parente, pointée par `databaseinstances_id`. Le connecteur résout ce type pour toutes les bases en un aller-retour supplémentaire (`DatabaseInstance` avec `expand_dropdowns=1`, puis jointure avec `Database` en `expand_dropdowns=0` pour garder `databaseinstances_id` numérique, cf. issue #8) et l'injecte dans le mapper via `SupportsDatabaseInstanceResolution`.
 
@@ -1184,6 +1301,18 @@ curl -H "Authorization: Bearer $TOKEN" \
 ```
 
 Les noms doivent correspondre exactement (insensible à la casse).
+
+#### `owner_id` / `responsible_id` null
+
+Le connecteur résout ces champs **par tag uniquement**. Un warning `[owner] Entité GLPI « … » introuvable dans Mercator` ou `[responsible] Groupe technique GLPI « … » introuvable` indique que l'Entité Mercator correspondante n'existe pas (ou pas dans le périmètre cible). Vérifier, dans l'ordre :
+
+1. **Version de Mercator** : un warning `Mercator ne gère pas owner_id / responsible_id` signifie que Mercator est antérieur à décembre 2026 (voir [Compatibilité Mercator](#compatibilité-mercator)).
+2. **Types `entities` / `groups` exécutés** au moins une fois (synchronisation complète, ou `--type=entities --type=groups`), sans `GLPI_SYNC_ENTITIES=false` / `GLPI_SYNC_GROUPS=false`.
+3. **Groupe assignable** : seuls les groupes « Peut être assigné » sont synchronisés, et seulement ceux de `GLPI_GROUPS` si la variable est renseignée.
+4. **Droits** : le compte GLPI doit lire `Entity` et `Group` (`Entités GLPI illisibles` / `Groupes GLPI illisibles` dans les logs), le compte Mercator lire les Entités.
+5. **Run filtré par `--entity`** : il ne synchronise que les entités et groupes visibles dans ce périmètre GLPI. Un groupe technique défini dans une entité parente est bien résolu, mais seulement si son Entité Mercator existe déjà (créée par une synchronisation complète, sans `--entity`). Le compte de service GLPI doit avoir un profil **récursif** sur l'entité configurée, sinon les objets des sous-entités sont invisibles (et donc traités comme disparus).
+6. **API v2, nom de groupe ambigu** : deux groupes GLPI de même nom dans des branches différentes (`nom ambigu dans GLPI`) ; renommer l'un d'eux.
+7. **Sources désactivées** : `GLPI_OWNER_SOURCE=none` / `GLPI_RESPONSIBLE_SOURCE=none` n'envoient pas la clé du tout.
 
 #### Aucun lien workstation↔application créé
 

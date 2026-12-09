@@ -6,12 +6,13 @@ use App\Services\Glpi\Contracts\DisambiguatesHomonymNames;
 use App\Services\Glpi\Contracts\ReclaimsStaleRecordsByName;
 use App\Services\Glpi\Contracts\SupportsBayResolution;
 use App\Services\Glpi\Contracts\SupportsGlpiItemDetail;
+use App\Services\Glpi\Contracts\SupportsOwnership;
 use App\Services\Glpi\Contracts\SyncHandler;
 use App\Services\Glpi\Handlers\Concerns\DisambiguatesByAssetIdentity;
 use App\Services\Glpi\Handlers\Concerns\MatchesGlpiDropdownType;
 use App\Services\Glpi\Mappers\RouterMapper;
 
-class RouterSyncHandler implements DisambiguatesHomonymNames, ReclaimsStaleRecordsByName, SupportsBayResolution, SupportsGlpiItemDetail, SyncHandler
+class RouterSyncHandler implements DisambiguatesHomonymNames, ReclaimsStaleRecordsByName, SupportsBayResolution, SupportsGlpiItemDetail, SupportsOwnership, SyncHandler
 {
     use DisambiguatesByAssetIdentity;
     use MatchesGlpiDropdownType;

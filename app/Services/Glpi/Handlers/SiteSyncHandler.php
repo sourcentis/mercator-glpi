@@ -3,10 +3,11 @@
 namespace App\Services\Glpi\Handlers;
 
 use App\Services\Glpi\Contracts\SupportsExplicitEntityFilter;
+use App\Services\Glpi\Contracts\SupportsOwnership;
 use App\Services\Glpi\Contracts\SyncHandler;
 use App\Services\Glpi\Mappers\SiteMapper;
 
-class SiteSyncHandler implements SupportsExplicitEntityFilter, SyncHandler
+class SiteSyncHandler implements SupportsExplicitEntityFilter, SupportsOwnership, SyncHandler
 {
     public function __construct(private readonly SiteMapper $mapper) {}
 
@@ -46,6 +47,6 @@ class SiteSyncHandler implements SupportsExplicitEntityFilter, SyncHandler
 
     public function map(array $glpiItem, array $context): array
     {
-        return $this->mapper->map($glpiItem);
+        return $this->mapper->map($glpiItem, $context);
     }
 }

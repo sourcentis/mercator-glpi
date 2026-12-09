@@ -3,10 +3,12 @@
 namespace App\Services\Glpi\Mappers;
 
 use App\Services\Glpi\Mappers\Concerns\AppendsUnmappedFields;
+use App\Services\Glpi\Mappers\Concerns\MapsOwnership;
 use App\Services\Glpi\Mappers\Concerns\ResolvesGlpiLocationName;
 
 class RackMapper
 {
+    use MapsOwnership;
     use AppendsUnmappedFields;
     use ResolvesGlpiLocationName;
     /**
@@ -25,14 +27,14 @@ class RackMapper
 
         $payload = array_filter([
             'name'        => $item['name'],
-            'description' => $this->buildDescription($item, ['locations_id']),
+            'description' => $this->buildDescription($item, [...$this->ownershipSourceFields(), 'locations_id']),
         ], fn($v) => $v !== null);
 
         // building_id/site_id toujours inclus (même null), cf. WorkstationMapper::map().
         $payload['building_id'] = $building['id'] ?? null;
         $payload['site_id'] = $building['site_id'] ?? null;
 
-        return $payload;
+        return $this->applyOwnership($payload, $item, $context);
     }
 
     /**

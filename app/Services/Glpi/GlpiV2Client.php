@@ -49,6 +49,7 @@ class GlpiV2Client implements GlpiClientInterface
         'Location' => 'Dropdowns/Location',
         'State' => 'Dropdowns/State',
         'Entity' => 'Administration/Entity',
+        'Group' => 'Administration/Group',
     ];
 
     /**
@@ -69,7 +70,7 @@ class GlpiV2Client implements GlpiClientInterface
     /**
      * Dropdowns arborescents (completename / level / parent).
      */
-    private const TREE_ITEMTYPES = ['Location', 'State', 'Entity'];
+    private const TREE_ITEMTYPES = ['Location', 'State', 'Entity', 'Group'];
 
     private const PAGE_SIZE = 1000;
 
@@ -366,7 +367,7 @@ class GlpiV2Client implements GlpiClientInterface
         $rows = $this->getCollection($this->resource($itemType), $itemType);
 
         if (in_array($itemType, self::TREE_ITEMTYPES, true)) {
-            $rows = $this->repairTreeFields($itemType, $rows);
+            $rows = $this->repairTreeFields($itemType, $this->completeTruncatedTreeRows($itemType, $rows));
         }
 
         $items = [];
@@ -714,6 +715,30 @@ class GlpiV2Client implements GlpiClientInterface
         }
 
         return $this->completenames[$itemType][$id] ?? null;
+    }
+
+    /**
+     * GLPI 11.0.8 (API 2.3) tronque, dans les réponses de collection, chaque nœud d'arbre
+     * ayant des enfants à id / name / parent / entity : commentaire, coordonnées d'une
+     * entité, « maybe_assigned » d'un groupe… manquent (le GET unitaire est complet). Ces
+     * lignes, reconnues à l'absence de la clé completename, sont relues une par une.
+     */
+    private function completeTruncatedTreeRows(string $itemType, array $rows): array
+    {
+        foreach ($rows as &$row) {
+            if (array_key_exists('completename', $row) || ! isset($row['id'])) {
+                continue;
+            }
+
+            try {
+                $row = $this->get($this->resource($itemType).'/'.$row['id'], [], "{$itemType}/{$row['id']}") + $row;
+            } catch (RuntimeException $e) {
+                Log::debug("[GLPI] {$itemType} #{$row['id']} : ligne de collection tronquée non complétée — ".$e->getMessage());
+            }
+        }
+        unset($row);
+
+        return $rows;
     }
 
     /**

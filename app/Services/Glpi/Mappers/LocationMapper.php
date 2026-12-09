@@ -3,11 +3,13 @@
 namespace App\Services\Glpi\Mappers;
 
 use App\Services\Glpi\Mappers\Concerns\AppendsUnmappedFields;
+use App\Services\Glpi\Mappers\Concerns\MapsOwnership;
 use App\Services\Glpi\Mappers\Concerns\ResolvesGlpiLocationName;
 
 class LocationMapper
 {
     use AppendsUnmappedFields;
+    use MapsOwnership;
     use ResolvesGlpiLocationName;
 
     /**
@@ -50,7 +52,7 @@ class LocationMapper
 
         $payload = array_filter([
             'name' => $item['name'],
-            'description' => $this->buildDescription($item, ['locations_id']),
+            'description' => $this->buildDescription($item, [...$this->ownershipSourceFields(), 'locations_id']),
         ], fn ($v) => $v !== null);
 
         // building_id/site_id sont toujours inclus, même null : sinon array_filter les
@@ -59,6 +61,6 @@ class LocationMapper
         $payload['building_id'] = $buildingId;
         $payload['site_id'] = $siteId;
 
-        return $payload;
+        return $this->applyOwnership($payload, $item, $context, withResponsible: false);
     }
 }

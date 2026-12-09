@@ -11,6 +11,8 @@ use App\Services\Glpi\Handlers\CertificateSyncHandler;
 use App\Services\Glpi\Handlers\ClusterSyncHandler;
 use App\Services\Glpi\Handlers\DatabaseSyncHandler;
 use App\Services\Glpi\Handlers\DomainSyncHandler;
+use App\Services\Glpi\Handlers\EntitySyncHandler;
+use App\Services\Glpi\Handlers\GroupSyncHandler;
 use App\Services\Glpi\Handlers\LocationSyncHandler;
 use App\Services\Glpi\Handlers\LogicalServerSyncHandler;
 use App\Services\Glpi\Handlers\NetworkDeviceSyncHandler;
@@ -41,6 +43,8 @@ class GlpiSyncCommand extends Command
     protected $description = 'Synchronise les assets GLPI vers Mercator';
 
     private array $handlers = [
+        'entities' => EntitySyncHandler::class,
+        'groups' => GroupSyncHandler::class,
         'workstations' => WorkstationSyncHandler::class,
         'applications' => ApplicationSyncHandler::class,
         'peripherals' => PeripheralSyncHandler::class,
@@ -150,6 +154,9 @@ class GlpiSyncCommand extends Command
         // types en dépendent (building_id/site_id, liens workstation/activity ↔ application).
         // sites avant locations : les Building (locations) racines référencent le Site
         // créé pour la même Location racine.
+        // entities puis groups en tout premier : les autres types y résolvent leur
+        // owner_id / responsible_id (tags {GLPI-Entity} / {GLPI-Group}) ; désactivables
+        // via GLPI_SYNC_ENTITIES / GLPI_SYNC_GROUPS (un --type explicite les force).
         // racks juste après locations (et avant les types réseau) : ces derniers
         // résolvent leur bay_id via les bays déjà synchronisées (cf. SupportsBayResolution).
         $defaultTypes = [
@@ -172,6 +179,13 @@ class GlpiSyncCommand extends Command
             'activity_links',
             'appliance_links',
         ];
+        $defaultTypes = array_merge(
+            array_keys(array_filter([
+                'entities' => (bool) config('glpi.sync.entities', true),
+                'groups' => (bool) config('glpi.sync.groups', true),
+            ])),
+            $defaultTypes,
+        );
         $types = $this->option('type') ?: $defaultTypes;
 
         // ── Synchronisation par type ─────────────────────────────────────────

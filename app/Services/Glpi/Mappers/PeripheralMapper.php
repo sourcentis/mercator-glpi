@@ -3,11 +3,13 @@
 namespace App\Services\Glpi\Mappers;
 
 use App\Services\Glpi\Mappers\Concerns\AppendsUnmappedFields;
+use App\Services\Glpi\Mappers\Concerns\MapsOwnership;
 use App\Services\Glpi\Mappers\Concerns\MapsInfocomLifecycle;
 use App\Services\Glpi\Mappers\Concerns\ResolvesGlpiLocationName;
 
 class PeripheralMapper
 {
+    use MapsOwnership;
     use AppendsUnmappedFields;
     use MapsInfocomLifecycle;
     use ResolvesGlpiLocationName;
@@ -25,14 +27,13 @@ class PeripheralMapper
 
         $payload = array_filter([
             'name'        => $item['name'],
-            'description' => $this->buildDescription($item, [
+            'description' => $this->buildDescription($item, [...$this->ownershipSourceFields(),
                 'serial', 'peripheraltypes_id', 'manufacturers_id', 'peripheralmodels_id', 'users_id_tech', 'locations_id',
             ]),
             'type'        => $this->nullable($item['peripheraltypes_id'] ?? null),
             'vendor'      => $this->nullable($item['manufacturers_id'] ?? null),
             'product'     => $this->nullable($item['peripheralmodels_id'] ?? null),
             'serial_number' => $this->nullable($item['serial'] ?? null),
-            'responsible' => $this->nullable($item['users_id_tech'] ?? null),
             'address_ip'  => $this->extractIp($item),
         ], fn($v) => $v !== null);
 
@@ -43,7 +44,7 @@ class PeripheralMapper
         $payload['building_id'] = $building['id'] ?? null;
         $payload['site_id'] = $building['site_id'] ?? null;
 
-        return $payload;
+        return $this->applyOwnership($payload, $item, $context, legacyResponsibleText: true);
     }
 
     // -------------------------------------------------------------------------

@@ -4,11 +4,12 @@ namespace App\Services\Glpi\Handlers;
 
 use App\Services\Glpi\Contracts\SupportsCustomExtRefsTag;
 use App\Services\Glpi\Contracts\SupportsGlpiItemDetail;
+use App\Services\Glpi\Contracts\SupportsOwnership;
 use App\Services\Glpi\Contracts\SyncHandler;
 use App\Services\Glpi\Mappers\ApplianceMapper;
 use Illuminate\Support\Facades\Log;
 
-class ApplianceSyncHandler implements SupportsCustomExtRefsTag, SupportsGlpiItemDetail, SyncHandler
+class ApplianceSyncHandler implements SupportsCustomExtRefsTag, SupportsGlpiItemDetail, SupportsOwnership, SyncHandler
 {
     /**
      * Endpoints Mercator valides pour GLPI_APPLIANCE_MERCATOR_ENDPOINT (cf. issue #12).

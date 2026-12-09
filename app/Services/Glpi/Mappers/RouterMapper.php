@@ -3,12 +3,14 @@
 namespace App\Services\Glpi\Mappers;
 
 use App\Services\Glpi\Mappers\Concerns\AppendsUnmappedFields;
+use App\Services\Glpi\Mappers\Concerns\MapsOwnership;
 use App\Services\Glpi\Mappers\Concerns\MapsInfocomLifecycle;
 use App\Services\Glpi\Mappers\Concerns\ResolvesGlpiBay;
 use App\Services\Glpi\Mappers\Concerns\ResolvesGlpiLocationName;
 
 class RouterMapper
 {
+    use MapsOwnership;
     use AppendsUnmappedFields;
     use MapsInfocomLifecycle;
     use ResolvesGlpiBay;
@@ -30,7 +32,7 @@ class RouterMapper
 
         $payload = array_filter([
             'name'        => $item['name'],
-            'description' => $this->buildDescription($item, [
+            'description' => $this->buildDescription($item, [...$this->ownershipSourceFields(),
                 'serial', 'networkequipmenttypes_id', 'manufacturers_id', 'networkequipmentmodels_id', 'locations_id',
             ]),
             'type'        => $this->nullable($item['networkequipmenttypes_id'] ?? null),
@@ -47,7 +49,7 @@ class RouterMapper
         $payload['building_id'] = $building['id'] ?? null;
         $payload['site_id'] = $building['site_id'] ?? null;
 
-        return $payload;
+        return $this->applyOwnership($payload, $item, $context);
     }
 
     private function resolveBuilding(mixed $locationName, array $buildingsMap, array $sitesMap = []): ?array

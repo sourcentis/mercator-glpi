@@ -4,14 +4,18 @@ namespace App\Services\Glpi;
 
 use App\Services\Glpi\Concerns\FiltersMercatorPerimeter;
 use App\Services\Glpi\Contracts\DisambiguatesHomonymNames;
+use App\Services\Glpi\Contracts\FallsBackToCompletename;
+use App\Services\Glpi\Contracts\FiltersEntityTree;
 use App\Services\Glpi\Contracts\GlpiClientInterface;
 use App\Services\Glpi\Contracts\ReclaimsStaleRecordsByName;
+use App\Services\Glpi\Contracts\ReportsVanishedSources;
 use App\Services\Glpi\Contracts\SupportsBayResolution;
 use App\Services\Glpi\Contracts\SupportsCustomExtRefsTag;
 use App\Services\Glpi\Contracts\SupportsDatabaseInstanceResolution;
 use App\Services\Glpi\Contracts\SupportsExplicitEntityFilter;
 use App\Services\Glpi\Contracts\SupportsGlpiItemDetail;
 use App\Services\Glpi\Contracts\SupportsGlpiOperatingSystem;
+use App\Services\Glpi\Contracts\SupportsOwnership;
 use App\Services\Glpi\Contracts\SyncHandler;
 use App\Services\Mercator\Contracts\MercatorClientInterface;
 use Illuminate\Support\Facades\Log;
@@ -29,6 +33,39 @@ class GlpiSyncService
      * (cf. issue #12).
      */
     private const STATELESS_ITEM_TYPES = ['Location', 'Domain', 'Software', 'Database'];
+
+    /**
+     * Index GLPI des entités et groupes (chemin / nom → id GLPI), par client GLPI : chargé
+     * une seule fois par run, ces données ne changent pas d'un handler à l'autre.
+     *
+     * @var array<int, array{entity_paths: array<string, int>, group_names: array<string, ?int>}>
+     */
+    private array $glpiOwnershipIndex = [];
+
+    /**
+     * Endpoints Mercator portant owner_id / responsible_id (migration Mercator
+     * add_owner_responsible_entities, décembre 2026), parmi ceux de ce connecteur. Un
+     * handler SupportsOwnership dont l'endpoint n'y figure pas (Appliance en mode
+     * activities) est traité sans owner_id / responsible_id ni détection.
+     */
+    private const OWNERSHIP_ENDPOINTS = [
+        'sites', 'buildings', 'bays', 'workstations', 'logical-servers', 'physical-servers',
+        'peripherals', 'phones', 'physical-switches', 'physical-routers', 'wifi-terminals',
+        'physical-security-devices', 'storage-devices', 'clusters', 'databases', 'applications',
+    ];
+
+    /**
+     * TODO(2027-06) : supprimer la compatibilité avec les Mercator antérieurs à owner_id /
+     * responsible_id (detectOwnershipSupport(), mode historique de MapsOwnership, cf.
+     * CHANGELOG).
+     *
+     * Dernier résultat de détection sur un endpoint non vide (même Mercator pour tout le
+     * run) : sert de repli pour un endpoint vide. null tant que rien n'est détecté.
+     */
+    private ?bool $ownershipSupported = null;
+
+    /** @var array<string, true> endpoints déjà signalés « Mercator sans owner_id / responsible_id » */
+    private array $ownershipUnsupportedWarned = [];
 
     /**
      * Synchronise un type d'item GLPI vers Mercator.
@@ -73,6 +110,11 @@ class GlpiSyncService
         );
 
         Log::debug("[{$endpoint}] {$handler->glpiItemType()} GLPI : ".count($glpiItems).' item(s) reçu(s)');
+
+        // Ids GLPI reçus avant tout filtrage : un enregistrement Mercator tagué d'un id
+        // absent de cette liste a vraiment perdu sa source (cf. ReportsVanishedSources,
+        // étape 7) — et non simplement été écarté par un filtre de ce run.
+        $fetchedGlpiIds = array_fill_keys(array_map(fn ($item) => (string) $item['id'], $glpiItems), true);
 
         // ── 2. Filtrage par statut (Évolution 2) ──────────────────────────────
 
@@ -131,6 +173,27 @@ class GlpiSyncService
                 } else {
                     Log::warning("[{$endpoint}] Filtre entité [{$handler->glpiItemType()}] : entité #{$entityId} non résolue (getItem Entity vide) — filtrage explicite ignoré, tous les items sont conservés");
                 }
+            }
+        }
+
+        // ── 2c. Filtrage de l'arbre des entités (itemtype Entity) ─────────────
+        // Pour les entités elles-mêmes, entities_id désigne le PARENT : on compare le
+        // chemin complet de l'entité (completename), pour garder l'entité configurée et
+        // ses descendantes (cf. FiltersEntityTree).
+
+        if ($handler instanceof FiltersEntityTree && ($entityId = $glpi->getEntityId()) !== null) {
+            $entityPath = $this->resolveEntityPath($glpi, $entityId);
+
+            if ($entityPath !== null) {
+                $before = count($glpiItems);
+                $glpiItems = array_values(array_filter(
+                    $glpiItems,
+                    fn ($item) => (int) $item['id'] === $entityId
+                        || $this->matchesEntity($item['completename'] ?? null, $entityPath)
+                ));
+                Log::debug("[{$endpoint}] Filtre entité [{$handler->glpiItemType()}] : ".($before - count($glpiItems)).' entité(s) hors de « '.$entityPath.' » exclue(s), '.count($glpiItems).' conservée(s)');
+            } else {
+                Log::warning("[{$endpoint}] Filtre entité [{$handler->glpiItemType()}] : entité #{$entityId} non résolue — filtrage ignoré, toutes les entités sont conservées");
             }
         }
 
@@ -280,7 +343,29 @@ class GlpiSyncService
             $mercByName[strtolower($item['name'])] ??= $entry;
         }
 
-        $context = ['buildings_map' => $buildingsMap, 'sites_map' => $sitesMap];
+        // glpi_id_map : id GLPI → id Mercator des items de CE handler, mis à jour en
+        // cours de boucle (étape 6). Sert aux items arborescents (Entity, Group) à
+        // résoudre leur parent, créé plus tôt dans le même run (tri par level, étape 3c).
+        $context = [
+            'buildings_map' => $buildingsMap,
+            'sites_map' => $sitesMap,
+            'glpi_id_map' => array_map(fn ($entry) => $entry['id'], $mercByGlpiId),
+        ];
+
+        // owner_id / responsible_id (Entités Mercator) : index de résolution par tag
+        // {GLPI-Entity} / {GLPI-Group}, centralisé ici comme building_id / site_id —
+        // les mappers lisent la map sans appel HTTP (cf. Mappers\Concerns\MapsOwnership).
+        //
+        // Compatibilité : un Mercator antérieur (clés absentes des objets de l'endpoint)
+        // garde le payload historique (supported = false, cf. MapsOwnership) — et l'index
+        // n'est alors pas construit.
+        if ($handler instanceof SupportsOwnership && in_array($endpoint, self::OWNERSHIP_ENDPOINTS, true)) {
+            $context['ownership'] = ['supported' => $this->detectOwnershipSupport($endpoint, $mercatorItems)] + $this->ownershipOptions();
+
+            if ($context['ownership']['supported']) {
+                $context['entities_map'] = $this->buildEntitiesMap($glpi, $mercator, $perimeterId);
+            }
+        }
 
         // Résolution du bay_id (Item_Rack GLPI → Rack Mercator) : opt-in (cf.
         // SupportsBayResolution) car elle implique de charger tous les Item_Rack
@@ -340,6 +425,10 @@ class GlpiSyncService
                 if ($disambiguates) {
                     $existing = $this->resolveHomonymSafeMatch(
                         $endpoint, $glpiItem, $payload, $homonymLabels, $mercByGlpiId, $untaggedByName, $reservedNames
+                    );
+                } elseif ($handler instanceof FallsBackToCompletename) {
+                    $existing = $this->resolveCompletenameFallbackMatch(
+                        $endpoint, $handler, $glpiItem, $payload, $mercByGlpiId, $mercByName, $extRefsTag
                     );
                 } else {
                     $existing = $mercByGlpiId[$glpiId] ?? $mercByName[strtolower($glpiItem['name'])] ?? null;
@@ -418,6 +507,13 @@ class GlpiSyncService
                     ];
                     $mercByGlpiId[$glpiId] = $mercEntry;
                     $mercByName[strtolower($glpiItem['name'])] = $mercEntry;
+                    $context['glpi_id_map'][$glpiId] = $mercId;
+
+                    // Nom effectivement envoyé (nom propre ou chemin complet) : un homonyme
+                    // traité plus loin doit voir ce nom comme pris (cf. FallsBackToCompletename).
+                    if ($handler instanceof FallsBackToCompletename && isset($payload['name'])) {
+                        $mercByName[strtolower($payload['name'])] = ['name' => $payload['name']] + $mercEntry;
+                    }
 
                     if ($disambiguates && isset($payload['name'])) {
                         $reservedNames[strtolower($payload['name'])] = $mercId;
@@ -434,6 +530,26 @@ class GlpiSyncService
         }
 
         // ── 7. Mercator → nettoyage : supprimer ou marquer OLD ────────────────
+
+        // Sans nettoyage (ex. entities) : signaler les enregistrements dont la source GLPI
+        // a disparu, sans les toucher (cf. ReportsVanishedSources).
+        // Avec un filtre d'entité GLPI (--entity), GLPI ne renvoie que le périmètre : une
+        // source absente peut simplement être hors périmètre, rien n'est donc signalé.
+        if (! $handler->processOrphans() && $handler instanceof ReportsVanishedSources && $glpi->getEntityId() !== null) {
+            Log::debug("[{$endpoint}] Filtre d'entité GLPI actif : sources disparues non signalées (indiscernables des sources hors périmètre)");
+        } elseif (! $handler->processOrphans() && $handler instanceof ReportsVanishedSources) {
+            foreach ($mercatorItems as $mercItem) {
+                if ($perimeterId !== null && ! $this->inPerimeter($mercItem, $perimeterId)) {
+                    continue;
+                }
+
+                $tagId = $this->extractGlpiId($mercItem['ext_refs'] ?? null, $extRefsTag);
+
+                if ($tagId !== null && ! isset($fetchedGlpiIds[(string) $tagId]) && ! isset($matchedMercIds[$mercItem['id']])) {
+                    Log::warning("[{$endpoint}] {$handler->vanishedSourceLabel()} : {$mercItem['name']} ({$extRefsTag}{$tagId}) — conservé dans Mercator");
+                }
+            }
+        }
 
         if ($handler->processOrphans()) {
             foreach ($mercatorItems as $mercItem) {
@@ -1555,6 +1671,157 @@ class GlpiSyncService
     }
 
     // -------------------------------------------------------------------------
+    // Helpers — owner_id / responsible_id (Entités Mercator)
+    // -------------------------------------------------------------------------
+
+    /**
+     * Index de résolution owner_id / responsible_id (cf. Mappers\Concerns\MapsOwnership) :
+     * - tags         : '{GLPI-Entity}<id>' / '{GLPI-Group}<id>' → id Mercator, lus sur les
+     *                  Entités Mercator du périmètre (créées par les types entities / groups
+     *                  de ce run ou d'un run précédent) ;
+     * - entity_paths : chemin complet GLPI (minuscules) → id GLPI de l'entité ;
+     * - group_names  : chemin complet et nom GLPI (minuscules) → id GLPI du groupe (null si
+     *                  le nom désigne plusieurs groupes).
+     * Pas de repli par nom côté Mercator : une Entité non taguée n'est jamais reprise.
+     */
+    private function buildEntitiesMap(GlpiClientInterface $glpi, MercatorClientInterface $mercator, ?int $perimeterId): array
+    {
+        $tags = [];
+
+        try {
+            foreach ($this->onlyPerimeter($mercator->getAll('entities'), $perimeterId) as $entity) {
+                foreach (['{GLPI-Entity}', '{GLPI-Group}'] as $tag) {
+                    $glpiId = $this->extractGlpiId($entity['ext_refs'] ?? null, $tag);
+
+                    if ($glpiId !== null) {
+                        $tags[$tag.$glpiId] ??= $entity['id'];
+                    }
+                }
+            }
+        } catch (Throwable $e) {
+            Log::warning('[owner] Entités Mercator illisibles — owner_id / responsible_id non résolus : '.$e->getMessage());
+        }
+
+        return ['tags' => $tags] + $this->glpiOwnershipIndex($glpi);
+    }
+
+    /**
+     * @return array{entity_paths: array<string, int>, group_names: array<string, ?int>}
+     */
+    private function glpiOwnershipIndex(GlpiClientInterface $glpi): array
+    {
+        $key = spl_object_id($glpi);
+
+        if (isset($this->glpiOwnershipIndex[$key])) {
+            return $this->glpiOwnershipIndex[$key];
+        }
+
+        $normalize = fn (string $v) => mb_strtolower(trim(html_entity_decode($v, ENT_QUOTES | ENT_HTML5)));
+        $params = ['range' => '0-999', 'expand_dropdowns' => 0];
+
+        // Avec un filtre d'entité (--entity), GLPI ne renverrait que les entités et groupes
+        // du périmètre : un objet de la sous-entité dont le groupe technique est défini plus
+        // haut (groupe récursif de l'entité parente) ne serait pas résolu. L'index est donc
+        // chargé sans restriction ; seules les Entités Mercator déjà taguées sont utilisées.
+        $fetch = fn (string $type) => $glpi->getEntityId() === null
+            ? $glpi->getItems($type, $params)
+            : $glpi->withoutEntityRestriction(fn () => $glpi->getItems($type, $params));
+
+        $entityPaths = [];
+        try {
+            foreach ($fetch('Entity') as $entity) {
+                $path = $entity['completename'] ?? $entity['name'] ?? null;
+                if (is_string($path) && $path !== '') {
+                    $entityPaths[$normalize($path)] = (int) $entity['id'];
+                }
+            }
+        } catch (Throwable $e) {
+            Log::warning('[owner] Entités GLPI illisibles (droit de lecture Entity ?) — owner_id non résolus : '.$e->getMessage());
+        }
+
+        $groupNames = [];
+        try {
+            foreach ($fetch('Group') as $group) {
+                $id = (int) $group['id'];
+
+                if (is_string($group['completename'] ?? null) && $group['completename'] !== '') {
+                    $groupNames[$normalize($group['completename'])] = $id;
+                }
+
+                // L'API v2 n'expose que le nom propre du groupe technique : indexé aussi,
+                // mais un nom porté par deux groupes (branches différentes) est ambigu.
+                if (is_string($group['name'] ?? null) && $group['name'] !== '') {
+                    $name = $normalize($group['name']);
+                    $groupNames[$name] = array_key_exists($name, $groupNames) && $groupNames[$name] !== $id
+                        ? null
+                        : $id;
+                }
+            }
+        } catch (Throwable $e) {
+            Log::warning('[responsible] Groupes GLPI illisibles (droit de lecture Group ?) — responsible_id non résolus : '.$e->getMessage());
+        }
+
+        return $this->glpiOwnershipIndex[$key] = ['entity_paths' => $entityPaths, 'group_names' => $groupNames];
+    }
+
+    /**
+     * Mercator gère-t-il owner_id / responsible_id sur cet endpoint ? Détecté sur les
+     * objets déjà chargés (étape 4, aucune requête supplémentaire) : l'API Mercator
+     * renvoie toutes les colonnes de chaque objet. Endpoint vide : résultat d'un autre
+     * endpoint de ce run, à défaut nouvelle version supposée (l'API n'expose pas la
+     * version de Mercator, et /api/entities existe dans les deux versions).
+     */
+    private function detectOwnershipSupport(string $endpoint, array $mercatorItems): bool
+    {
+        $sample = $mercatorItems[array_key_first($mercatorItems) ?? 0] ?? null;
+
+        if (is_array($sample)) {
+            $supported = array_key_exists('owner_id', $sample) || array_key_exists('responsible_id', $sample);
+            $this->ownershipSupported = $supported;
+        } elseif ($this->ownershipSupported !== null) {
+            $supported = $this->ownershipSupported;
+            Log::debug("[{$endpoint}] Aucun objet Mercator : support de owner_id / responsible_id repris d'un autre endpoint (".($supported ? 'oui' : 'non').')');
+        } else {
+            Log::info("[{$endpoint}] Aucun objet Mercator pour détecter owner_id / responsible_id — version récente de Mercator supposée");
+
+            return true;
+        }
+
+        if (! $supported && ! isset($this->ownershipUnsupportedWarned[$endpoint])) {
+            $this->ownershipUnsupportedWarned[$endpoint] = true;
+            Log::warning("[{$endpoint}] Mercator ne gère pas owner_id / responsible_id : mettez Mercator à jour (responsable synchronisé en texte, comme avant)");
+        }
+
+        return $supported;
+    }
+
+    /**
+     * Sources actives de owner_id / responsible_id (GLPI_OWNER_SOURCE /
+     * GLPI_RESPONSIBLE_SOURCE). Une valeur invalide retombe sur le défaut, avec un warning.
+     *
+     * @return array{owner: bool, responsible: bool}
+     */
+    private function ownershipOptions(): array
+    {
+        $source = function (string $key, string $default) {
+            $value = strtolower(trim((string) config("glpi.ownership.{$key}", $default)));
+
+            if (! in_array($value, [$default, 'none'], true)) {
+                Log::warning("[owner] glpi.ownership.{$key} invalide (« {$value} ») — repli sur « {$default} » (valeurs acceptées : {$default}, none)");
+
+                return $default;
+            }
+
+            return $value;
+        };
+
+        return [
+            'owner' => $source('owner_source', 'entity') === 'entity',
+            'responsible' => $source('responsible_source', 'group') === 'group',
+        ];
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers — bays (Rack GLPI → bays Mercator)
     // -------------------------------------------------------------------------
 
@@ -1901,6 +2168,75 @@ class GlpiSyncService
         }
 
         return $existing;
+    }
+
+    /**
+     * Réconciliation des handlers FallsBackToCompletename (Entity, Group → entities).
+     *
+     * Par tag d'abord, par nom ensuite (repli historique). Mais si le nom de l'item est
+     * déjà porté par un enregistrement Mercator tagué d'un AUTRE id GLPI de ce handler
+     * (deux entités GLPI homonymes dans des branches différentes), ou par un autre
+     * enregistrement que celui déjà rattaché à l'item, l'item prend son chemin complet
+     * (completename) comme nom — Mercator n'accepte qu'un nom par périmètre — et un
+     * warning est journalisé. $payload['name'] est modifié en conséquence.
+     *
+     * Un enregistrement tagué seulement par l'AUTRE handler de l'endpoint (une entité
+     * Mercator {GLPI-Group} pour un item Entity, et inversement) reste candidat au repli
+     * par nom : groupe et entité homonymes partagent volontairement une même Entité.
+     */
+    private function resolveCompletenameFallbackMatch(
+        string $endpoint,
+        FallsBackToCompletename $handler,
+        array $glpiItem,
+        array &$payload,
+        array $mercByGlpiId,
+        array $mercByName,
+        string $extRefsTag,
+    ): ?array {
+        $glpiId = (string) $glpiItem['id'];
+        $own = $mercByGlpiId[$glpiId] ?? null;
+
+        // Enregistrement porteur du nom $name qui empêche l'item de le prendre.
+        $blocker = function (string $name) use ($own, $mercByName, $extRefsTag, $glpiId): ?array {
+            $holder = $mercByName[strtolower($name)] ?? null;
+
+            if ($holder === null || ($own !== null && $holder['id'] === $own['id'])) {
+                return null;
+            }
+
+            if ($own !== null) {
+                return $holder;
+            }
+
+            $holderGlpiId = $this->extractGlpiId($holder['ext_refs'] ?? null, $extRefsTag);
+
+            return $holderGlpiId !== null && (string) $holderGlpiId !== $glpiId ? $holder : null;
+        };
+
+        $name = (string) ($payload['name'] ?? $glpiItem['name']);
+        $taken = $blocker($name);
+
+        if ($taken !== null) {
+            // id négatif : enregistrement « créé » plus tôt dans ce run en dry-run.
+            $holder = $taken['id'] > 0 ? "l'entité Mercator #{$taken['id']}" : 'une entité créée dans ce run';
+            $fallback = $handler->completenameFallback($glpiItem);
+
+            if ($fallback !== null && strtolower($fallback) !== strtolower($name) && $blocker($fallback) === null) {
+                // Warning seulement au changement de nom : un item déjà synchronisé sous son
+                // chemin complet par un run précédent ne le répète pas à chaque run.
+                $level = $own !== null && strtolower($own['name']) === strtolower($fallback) ? 'debug' : 'warning';
+                Log::{$level}("[{$endpoint}] Nom « {$name} » déjà pris par {$holder} : GLPI #{$glpiId} synchronisé sous son chemin complet « {$fallback} »");
+                $payload['name'] = $name = $fallback;
+            } else {
+                Log::warning("[{$endpoint}] Nom « {$name} » déjà pris par {$holder} et chemin complet indisponible : GLPI #{$glpiId} risque d'être refusé par Mercator");
+            }
+        }
+
+        if ($own !== null) {
+            return $own;
+        }
+
+        return $blocker($name) === null ? ($mercByName[strtolower($name)] ?? null) : null;
     }
 
     /**

@@ -2,10 +2,11 @@
 
 namespace App\Services\Glpi\Handlers;
 
+use App\Services\Glpi\Contracts\SupportsOwnership;
 use App\Services\Glpi\Contracts\SyncHandler;
 use App\Services\Glpi\Mappers\ClusterMapper;
 
-class ClusterSyncHandler implements SyncHandler
+class ClusterSyncHandler implements SupportsOwnership, SyncHandler
 {
     public function __construct(private readonly ClusterMapper $mapper) {}
 

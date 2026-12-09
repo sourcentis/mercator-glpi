@@ -4,12 +4,14 @@ namespace App\Services\Glpi\Mappers;
 
 use App\Services\Glpi\Mappers\Concerns\AppendsUnmappedFields;
 use App\Services\Glpi\Mappers\Concerns\MapsInfocomLifecycle;
+use App\Services\Glpi\Mappers\Concerns\MapsOwnership;
 use Illuminate\Support\Facades\Log;
 
 class ApplianceMapper
 {
     use AppendsUnmappedFields;
     use MapsInfocomLifecycle;
+    use MapsOwnership;
 
     /**
      * Endpoints Mercator valides pour GLPI_APPLIANCE_MERCATOR_ENDPOINT — dupliqué
@@ -35,12 +37,12 @@ class ApplianceMapper
      * de l'item.
      *
      * @param  array  $item  Appliance GLPI brut
-     * @param  array  $context  Réservé
+     * @param  array  $context  ['entities_map', 'ownership'] (cf. MapsOwnership, mode applications seulement)
      */
     public function map(array $item, array $context = []): array
     {
         return $this->resolveEndpoint() === 'applications'
-            ? $this->mapToApplication($item)
+            ? $this->mapToApplication($item, $context)
             : $this->mapToActivity($item);
     }
 
@@ -69,16 +71,20 @@ class ApplianceMapper
      * par item (cf. ApplianceSyncHandler::glpiDetailParams()). Mercator applications n'a
      * ni date de fin de garantie ni date de fin de vie : seule la mise en service est
      * reprise. Absente côté GLPI : non envoyée (pas d'écrasement d'une saisie Mercator).
+     *
+     * owner_id / responsible_id (cf. MapsOwnership) ; le payload activities, lui, garde
+     * responsible en texte (Mercator activities n'a pas de owner_id / responsible_id).
      */
-    private function mapToApplication(array $item): array
+    private function mapToApplication(array $item, array $context): array
     {
-        return array_filter([
+        $payload = array_filter([
             'name' => $this->truncateName($item['name']),
-            'description' => $this->buildDescription($item, ['appliancetypes_id', 'users_id_tech']),
+            'description' => $this->buildDescription($item, [...$this->ownershipSourceFields(), 'appliancetypes_id']),
             'type' => $this->nullable($item['appliancetypes_id'] ?? null),
-            'responsible' => $this->nullable($item['users_id_tech'] ?? null),
             'install_date' => $this->infocomLifecycle($item)['install_date'] ?? null,
         ], fn ($v) => $v !== null);
+
+        return $this->applyOwnership($payload, $item, $context, legacyResponsibleText: true);
     }
 
     // -------------------------------------------------------------------------
