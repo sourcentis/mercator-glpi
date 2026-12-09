@@ -43,6 +43,31 @@ class GlpiSyncService
     private array $glpiOwnershipIndex = [];
 
     /**
+     * Endpoints Mercator portant owner_id / responsible_id (migration Mercator
+     * add_owner_responsible_entities, décembre 2026), parmi ceux de ce connecteur. Un
+     * handler SupportsOwnership dont l'endpoint n'y figure pas (Appliance en mode
+     * activities) est traité sans owner_id / responsible_id ni détection.
+     */
+    private const OWNERSHIP_ENDPOINTS = [
+        'sites', 'buildings', 'bays', 'workstations', 'logical-servers', 'physical-servers',
+        'peripherals', 'phones', 'physical-switches', 'physical-routers', 'wifi-terminals',
+        'physical-security-devices', 'storage-devices', 'clusters', 'databases', 'applications',
+    ];
+
+    /**
+     * TODO(2027-06) : supprimer la compatibilité avec les Mercator antérieurs à owner_id /
+     * responsible_id (detectOwnershipSupport(), mode historique de MapsOwnership, cf.
+     * CHANGELOG).
+     *
+     * Dernier résultat de détection sur un endpoint non vide (même Mercator pour tout le
+     * run) : sert de repli pour un endpoint vide. null tant que rien n'est détecté.
+     */
+    private ?bool $ownershipSupported = null;
+
+    /** @var array<string, true> endpoints déjà signalés « Mercator sans owner_id / responsible_id » */
+    private array $ownershipUnsupportedWarned = [];
+
+    /**
      * Synchronise un type d'item GLPI vers Mercator.
      *
      * Retourne un tableau de stats. Si l'endpoint Mercator n'existe pas (HTTP 404),
@@ -330,9 +355,16 @@ class GlpiSyncService
         // owner_id / responsible_id (Entités Mercator) : index de résolution par tag
         // {GLPI-Entity} / {GLPI-Group}, centralisé ici comme building_id / site_id —
         // les mappers lisent la map sans appel HTTP (cf. Mappers\Concerns\MapsOwnership).
-        if ($handler instanceof SupportsOwnership) {
-            $context['entities_map'] = $this->buildEntitiesMap($glpi, $mercator, $perimeterId);
-            $context['ownership'] = $this->ownershipOptions();
+        //
+        // Compatibilité : un Mercator antérieur (clés absentes des objets de l'endpoint)
+        // garde le payload historique (supported = false, cf. MapsOwnership) — et l'index
+        // n'est alors pas construit.
+        if ($handler instanceof SupportsOwnership && in_array($endpoint, self::OWNERSHIP_ENDPOINTS, true)) {
+            $context['ownership'] = ['supported' => $this->detectOwnershipSupport($endpoint, $mercatorItems)] + $this->ownershipOptions();
+
+            if ($context['ownership']['supported']) {
+                $context['entities_map'] = $this->buildEntitiesMap($glpi, $mercator, $perimeterId);
+            }
         }
 
         // Résolution du bay_id (Item_Rack GLPI → Rack Mercator) : opt-in (cf.
@@ -1721,10 +1753,41 @@ class GlpiSyncService
     }
 
     /**
+     * Mercator gère-t-il owner_id / responsible_id sur cet endpoint ? Détecté sur les
+     * objets déjà chargés (étape 4, aucune requête supplémentaire) : l'API Mercator
+     * renvoie toutes les colonnes de chaque objet. Endpoint vide : résultat d'un autre
+     * endpoint de ce run, à défaut nouvelle version supposée (l'API n'expose pas la
+     * version de Mercator, et /api/entities existe dans les deux versions).
+     */
+    private function detectOwnershipSupport(string $endpoint, array $mercatorItems): bool
+    {
+        $sample = $mercatorItems[array_key_first($mercatorItems) ?? 0] ?? null;
+
+        if (is_array($sample)) {
+            $supported = array_key_exists('owner_id', $sample) || array_key_exists('responsible_id', $sample);
+            $this->ownershipSupported = $supported;
+        } elseif ($this->ownershipSupported !== null) {
+            $supported = $this->ownershipSupported;
+            Log::debug("[{$endpoint}] Aucun objet Mercator : support de owner_id / responsible_id repris d'un autre endpoint (".($supported ? 'oui' : 'non').')');
+        } else {
+            Log::info("[{$endpoint}] Aucun objet Mercator pour détecter owner_id / responsible_id — version récente de Mercator supposée");
+
+            return true;
+        }
+
+        if (! $supported && ! isset($this->ownershipUnsupportedWarned[$endpoint])) {
+            $this->ownershipUnsupportedWarned[$endpoint] = true;
+            Log::warning("[{$endpoint}] Mercator ne gère pas owner_id / responsible_id : mettez Mercator à jour (responsable synchronisé en texte, comme avant)");
+        }
+
+        return $supported;
+    }
+
+    /**
      * Sources actives de owner_id / responsible_id (GLPI_OWNER_SOURCE /
      * GLPI_RESPONSIBLE_SOURCE). Une valeur invalide retombe sur le défaut, avec un warning.
      *
-     * @return array{owner: bool, responsible: bool, supported: bool}
+     * @return array{owner: bool, responsible: bool}
      */
     private function ownershipOptions(): array
     {
@@ -1743,7 +1806,6 @@ class GlpiSyncService
         return [
             'owner' => $source('owner_source', 'entity') === 'entity',
             'responsible' => $source('responsible_source', 'group') === 'group',
-            'supported' => true,
         ];
     }
 
