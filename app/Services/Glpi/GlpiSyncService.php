@@ -2205,13 +2205,15 @@ class GlpiSyncService
         $taken = $blocker($name);
 
         if ($taken !== null) {
+            // id négatif : enregistrement « créé » plus tôt dans ce run en dry-run.
+            $holder = $taken['id'] > 0 ? "l'entité Mercator #{$taken['id']}" : 'une entité créée dans ce run';
             $fallback = $handler->completenameFallback($glpiItem);
 
             if ($fallback !== null && strtolower($fallback) !== strtolower($name) && $blocker($fallback) === null) {
-                Log::warning("[{$endpoint}] Nom « {$name} » déjà pris par l'entité Mercator #{$taken['id']} : GLPI #{$glpiId} synchronisé sous son chemin complet « {$fallback} »");
+                Log::warning("[{$endpoint}] Nom « {$name} » déjà pris par {$holder} : GLPI #{$glpiId} synchronisé sous son chemin complet « {$fallback} »");
                 $payload['name'] = $name = $fallback;
             } else {
-                Log::warning("[{$endpoint}] Nom « {$name} » déjà pris par l'entité Mercator #{$taken['id']} et chemin complet indisponible : GLPI #{$glpiId} risque d'être refusé par Mercator");
+                Log::warning("[{$endpoint}] Nom « {$name} » déjà pris par {$holder} et chemin complet indisponible : GLPI #{$glpiId} risque d'être refusé par Mercator");
             }
         }
 

@@ -3,10 +3,12 @@
 use App\Services\Glpi\GlpiSyncService;
 use App\Services\Glpi\GlpiV2Client;
 use App\Services\Glpi\Handlers\DomainSyncHandler;
+use App\Services\Glpi\Handlers\GroupSyncHandler;
 use App\Services\Glpi\Handlers\LocationSyncHandler;
 use App\Services\Glpi\Handlers\PhysicalServerSyncHandler;
 use App\Services\Glpi\Handlers\WorkstationSyncHandler;
 use App\Services\Glpi\Mappers\DomainMapper;
+use App\Services\Glpi\Mappers\GroupMapper;
 use App\Services\Glpi\Mappers\LocationMapper;
 use App\Services\Glpi\Mappers\PhysicalServerMapper;
 use App\Services\Glpi\Mappers\WorkstationMapper;
@@ -298,4 +300,25 @@ it('lie les VM à leur hyperviseur via VirtualMachine (GraphQL)', function () {
 
     expect($stats['updated'])->toBe(1)
         ->and($mercator->updated['logical-servers'][61])->toBe(['name' => 'VM-APP-01', 'physical_servers' => [71]]);
+});
+
+it('relit les groupes parents tronqués par GLPI 11.0.8 dans la collection (maybe_assigned, comment)', function () {
+    // Forme réelle observée sur GLPI 11.0.8 : un nœud ayant des enfants est réduit à
+    // id / name / parent / entity dans la collection ; le GET unitaire est complet.
+    $GLOBALS['glpiV2Routes']['GET Administration/Group'] = ['status' => 200, 'headers' => ['Content-Range' => '0-2/3'], 'body' => [
+        ['id' => 1, 'name' => 'DSI', 'parent' => null, 'entity' => ['id' => 0, 'name' => 'Entité racine']],
+        ['id' => 2, 'name' => 'Réseau', 'comment' => null, 'completename' => 'DSI > Réseau', 'level' => 2, 'maybe_assigned' => true, 'parent' => ['id' => 1, 'name' => 'DSI'], 'entity' => ['id' => 0, 'name' => 'Entité racine']],
+        ['id' => 3, 'name' => 'Utilisateurs', 'comment' => null, 'completename' => 'Utilisateurs', 'level' => 1, 'maybe_assigned' => false, 'parent' => null, 'entity' => ['id' => 0, 'name' => 'Entité racine']],
+    ]];
+    $GLOBALS['glpiV2Routes']['GET Administration/Group/1'] = ['status' => 200, 'headers' => [], 'body' => [
+        'id' => 1, 'name' => 'DSI', 'comment' => 'Direction des SI', 'completename' => 'DSI', 'level' => 1, 'maybe_assigned' => true, 'parent' => null, 'entity' => ['id' => 0, 'name' => 'Entité racine'],
+    ]];
+
+    $mercator = v2Mercator();
+
+    (new GlpiSyncService)->sync(v2Glpi(), $mercator->client, new GroupSyncHandler(new GroupMapper));
+
+    expect(array_keys($mercator->created['entities']))->toBe(['DSI', 'Réseau'])
+        ->and($mercator->created['entities']['DSI'])->toMatchArray(['description' => 'Direction des SI', 'parent_entity_id' => null, 'ext_refs' => '{GLPI-Group}1'])
+        ->and($mercator->created['entities']['Réseau'])->toMatchArray(['parent_entity_id' => 101, 'ext_refs' => '{GLPI-Group}2']);
 });

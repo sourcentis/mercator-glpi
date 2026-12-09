@@ -68,8 +68,9 @@ class GroupSyncHandler implements FallsBackToCompletename, ReportsVanishedSource
 
     public function filterItem(array $item): bool
     {
-        // Absent (API v2 < 2.3, sans « maybe_assigned ») : le groupe est conservé.
-        if (array_key_exists('is_assign', $item) && ! (int) $item['is_assign']) {
+        // Absent ou null (API v2 < 2.3 sans « maybe_assigned », ligne de collection
+        // tronquée) : le groupe est conservé.
+        if (isset($item['is_assign']) && ! (int) $item['is_assign']) {
             Log::debug("[entities] Groupe GLPI ignoré (non assignable) : {$item['name']}");
 
             return false;
