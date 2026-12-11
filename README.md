@@ -121,7 +121,7 @@ MercatorClient               — Client HTTP Mercator (API REST, Bearer token)
 
 | Composant | Version minimale |
 |---|---|
-| PHP | 8.2 |
+| PHP | 8.2 (8.3 pour exécuter les tests et Pint) |
 | Composer | 2.x |
 | GLPI | 12.x / 11.x (API v2) — ou 10.x avec `GLPI_API_VERSION=v1` |
 | Mercator | dernière version stable |
@@ -1467,7 +1467,7 @@ $this->app->singleton(MonitorSyncHandler::class, fn($app) =>
 ./vendor/bin/pest --coverage
 ```
 
-Les tests utilisent **Mockery** et `Http::fake()` — aucun appel réseau réel. Les fixtures JSON réalistes se trouvent dans `tests/Fixtures/`.
+Les tests utilisent **Mockery** et `Http::fake()` — aucun appel réseau réel. La CI GitHub Actions (`.github/workflows/tests.yml`) lance Pint et Pest sous PHP 8.3 et 8.4 à chaque pull request, et vérifie qu'une installation de production fonctionne sous PHP 8.2. Les fixtures JSON réalistes se trouvent dans `tests/Fixtures/`.
 
 | Suite | Ce qui est testé |
 |---|---|

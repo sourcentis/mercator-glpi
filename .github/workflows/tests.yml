@@ -1,0 +1,61 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Outils de développement (Pest 4, Pint) : PHP ≥ 8.3.
+        php: ['8.3', '8.4']
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Code style (Pint)
+        run: ./vendor/bin/pint --test
+
+      # Aucun appel réseau : GLPI et Mercator sont simulés (Http::fake, doubles de test).
+      - name: Tests (Pest)
+        run: ./vendor/bin/pest
+
+  install-php82:
+    # Exécution du connecteur : PHP ≥ 8.2 (composer.json). config.platform.php (8.3)
+    # garde le lock compatible ; ce job vérifie qu'une installation de production
+    # fonctionne réellement sous 8.2.
+    name: Production install (PHP 8.2)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+
+      - name: Install (no dev)
+        run: composer install --no-dev --no-interaction --prefer-dist --no-progress
+
+      - name: Platform requirements
+        run: composer check-platform-reqs --lock --no-dev
+
+      - name: Smoke test
+        run: php application glpi:sync --help
