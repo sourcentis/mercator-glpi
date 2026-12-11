@@ -39,6 +39,10 @@ vers les Entités). Avec un Mercator antérieur, le connecteur garde son comport
   id / name / parent / entity dans les collections ; ils sont désormais relus un par un. Un groupe parent n'est
   plus exclu faute de « maybe_assigned », et le commentaire et les coordonnées des entités et lieux parents sont
   synchronisés.
+- Installation sous PHP 8.2 et 8.3 : le lock imposait PHP ≥ 8.4 (`symfony/clock`, `symfony/string` et
+  `symfony/translation` en 8.0) malgré `"php": "^8.2"`. `config.platform.php` est fixé à 8.3.0 et ces paquets
+  reviennent en 7.4. Une CI GitHub Actions lance Pint et Pest (PHP 8.3 et 8.4) et vérifie l'installation de
+  production sous PHP 8.2.
 
 ### Compatibilité temporaire
 
